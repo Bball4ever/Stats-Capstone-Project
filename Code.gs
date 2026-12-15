@@ -1,14 +1,16 @@
 /**
- * Quick Rating Survey: Google Apps Script for the Stats Capstone Project.
+ * Quick Rating Survey: Google Apps Script for the Stats Capstone Project (v2).
  *
  * What it does:
  *   1. Hands out groups in random pairs. Every 2 people who start get one A
  *      and one B, and which of the two gets A is random.
  *   2. Saves each person's answers and tracking data as one row in this Sheet,
  *      updating the row as they go (so you can see where people quit).
+ *   3. NEW in v2: sends all the rows to the dashboard, but only when the
+ *      dashboard gives the right password. Nobody else can read your data.
  *
- * Paste this into Extensions > Apps Script in your Google Sheet, then deploy
- * it as a web app (see README.md for the exact steps).
+ * Paste this into Extensions > Apps Script in your Google Sheet, run setup()
+ * once, then deploy it as a web app (see README.md for the exact steps).
  */
 
 const SHEET_NAME = "Responses";
@@ -113,7 +115,13 @@ function assign_(id) {
   }
 }
 
-/** POST: saves answers and tracking data. Sent every time someone moves between screens, and once more on Submit. */
+/**
+ * POST: two jobs.
+ *   - The survey sends {id, seq, fields} to save progress. In v2 it does this when
+ *     someone starts, at most about once a minute while they move around, when
+ *     they leave the tab (marked leaving: true), and once more on Submit.
+ *   - The dashboard sends {action: "data", key: "..."} to read every row.
+ */
 function doPost(e) {
   let data;
   try {
@@ -121,6 +129,7 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: "bad data" });
   }
+  if (data && data.action === "data") return json_(readAll_(data.key));
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -145,13 +154,84 @@ function doPost(e) {
       if (key === "finished_at") return (f.status === "finished" && !cur[i]) ? new Date() : cur[i];
       if (key === "status" && wasFinished) return "finished";
       if (SERVER_ONLY.indexOf(key) !== -1) return cur[i];
-      return Object.prototype.hasOwnProperty.call(f, key) ? f[key] : cur[i];
+      return Object.prototype.hasOwnProperty.call(f, key) ? clean_(f[key]) : cur[i];
     });
     range.setValues([next]);
     return json_({ ok: true });
   } finally {
     lock.releaseLock();
   }
+}
+
+// Makes a value from the page safe to put in the Sheet: short, and never a formula.
+function clean_(v) {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number" || typeof v === "boolean") return v;
+  let s = String(v).slice(0, 500);
+  if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s; // a leading ' tells Sheets "this is text"
+  return s;
+}
+
+/* ===================== Dashboard ===================== */
+
+// Checks the password without stopping early, so timing can't give away letters.
+function sameText_(a, b) {
+  a = String(a || "");
+  b = String(b || "");
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+/** Sends every row to the dashboard, but only with the right password. */
+function readAll_(key) {
+  const real = PropertiesService.getScriptProperties().getProperty("DASHBOARD_KEY");
+  if (!real) return { ok: false, error: "no password yet: run setup() in Apps Script" };
+  if (!sameText_(key, real)) return { ok: false, error: "wrong password" };
+  const sh = sheet_();
+  const h = headers_();
+  const last = sh.getLastRow();
+  const rows = last < 2 ? [] : sh.getRange(2, 1, last - 1, h.length).getValues();
+  return { ok: true, headers: h, rows: rows, server_time: new Date() };
+}
+
+function makeKey_() {
+  // 16 letters and digits, skipping ones that look alike (0/O, 1/l/I).
+  const chars = "abcdefghijkmnpqrstuvwxyz23456789";
+  let out = "";
+  for (let i = 0; i < 16; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+    if (i === 3 || i === 7 || i === 11) out += "-";
+  }
+  return out;
+}
+
+/**
+ * Run this ONCE, right after you paste the code in. It:
+ *   - makes the Responses tab with all the column names, and
+ *   - makes your dashboard password and shows it in the Execution log below.
+ * Running it again is safe. It keeps the same password.
+ */
+function setup() {
+  sheet_();
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty("DASHBOARD_KEY")) props.setProperty("DASHBOARD_KEY", makeKey_());
+  showDashboardPassword();
+}
+
+/** Shows your dashboard password in the Execution log. */
+function showDashboardPassword() {
+  const key = PropertiesService.getScriptProperties().getProperty("DASHBOARD_KEY");
+  Logger.log(key ? "Your dashboard password is:  " + key : "No password yet. Run setup() first.");
+  return key;
+}
+
+/** Makes a brand-new dashboard password. The old one stops working right away. */
+function newDashboardPassword() {
+  PropertiesService.getScriptProperties().setProperty("DASHBOARD_KEY", makeKey_());
+  return showDashboardPassword();
 }
 
 /**

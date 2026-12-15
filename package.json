@@ -1,0 +1,11 @@
+{
+  "name": "stats-capstone-project",
+  "private": true,
+  "description": "Quick Rating Survey: tests only. The survey itself needs no install.",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.40.0"
+  }
+}

@@ -99,6 +99,9 @@ const SCRIPT_URL = "PASTE_YOUR_SCRIPT_URL_HERE";
 /* ==================================================== */
 
 const DEMO = !/^https:\/\//.test(SCRIPT_URL);
+// v2: progress saves go out at most about once a minute (plus on Start, when the
+// tab is hidden, and on Submit), so the script is never flooded.
+const SAVE_EVERY_MS = 60 * 1000;
 const STORE_KEY = "qrs_state_v1";
 const DONE_KEY = "qrs_done_v1";
 
@@ -157,6 +160,8 @@ function makeId() { return "p_" + Math.random().toString(36).slice(2, 9) + now()
 /* ---------- state ---------- */
 let S = null;      // everything about this person's run
 let timer = null;  // timer for the screen they're on right now
+let lastSentAt = 0;   // when the last progress save went out (0 = none yet on this page load)
+let saveTimer = null; // a save waiting for its turn
 
 function newState(id, group, pair) {
   const order = shuffle(ITEMS.map((_, i) => i));
@@ -220,7 +225,7 @@ function go(screen, pos, opts) {
   persist();
   render();
   window.scrollTo(0, 0);
-  send(false);
+  queueSave();
 }
 
 /* ---------- what gets saved to the Sheet ---------- */
@@ -270,16 +275,30 @@ function fields() {
 }
 
 /* ---------- sending ---------- */
-function payload() {
+function payload(extra) {
   S.seq++;
   persist();
-  return JSON.stringify({ id: S.id, seq: S.seq, fields: fields() });
+  return JSON.stringify(Object.assign({ id: S.id, seq: S.seq, fields: fields() }, extra || {}));
+}
+
+function clearSaveTimer() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } }
+
+// After a screen change: save now if it's the first save or a minute has passed,
+// otherwise save once the minute is up (only one save ever waits at a time).
+function queueSave() {
+  if (!lastSentAt) return send(false);
+  const wait = SAVE_EVERY_MS - (now() - lastSentAt);
+  if (wait <= 0) return send(false);
+  if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; send(false); }, wait);
 }
 
 // Progress saves: fire and forget, so the survey never waits on them.
+// beacon = true when the tab is being hidden or closed.
 function send(beacon) {
   if (!S || !S.id || S.status === "finished" || S.screen === "start") return;
-  const body = payload();
+  clearSaveTimer();
+  lastSentAt = now();
+  const body = payload(beacon ? { leaving: true } : null);
   if (DEMO) { console.log("[demo] would save:", JSON.parse(body)); return; }
   try {
     if (beacon && navigator.sendBeacon) {
@@ -292,6 +311,7 @@ function send(beacon) {
 
 // Final save: waits so we can tell the person if it didn't go through.
 async function sendFinal() {
+  clearSaveTimer();
   const body = payload();
   if (DEMO) { console.log("[demo] would save (final):", JSON.parse(body)); return true; }
   try {

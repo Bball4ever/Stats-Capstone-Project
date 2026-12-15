@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Survey Dashboard</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f5f3ee;
+    --card: #ffffff;
+    --ink: #1f1f22;
+    --muted: #66645f;
+    --line: #e3e0d8;
+    --grid: #ecebe6;
+    --accent: #2f5d50;
+    --accent-ink: #ffffff;
+    --soft: #f1f6f4;
+    --warn: #a33a2a;
+    --ai: #257de0;       /* "Written by AI" label: blue */
+    --person: #f47230;   /* "Written by a person" label: orange */
+    --neutral: #9a9893;
+    --bar: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #141414;
+      --card: #1e1e1e;
+      --ink: #efefef;
+      --muted: #a3a3a3;
+      --line: #333333;
+      --grid: #2a2a2a;
+      --accent: #5fa890;
+      --accent-ink: #0f1f1a;
+      --soft: #1d2a26;
+      --warn: #ef8d7c;
+      --ai: #338ced;
+      --person: #e76624;
+      --neutral: #8a8a8a;
+      --bar: #338ced;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--ink); line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 22px 14px 60px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 20px; margin-bottom: 16px; min-width: 0; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 0 0 12px; }
+  h3 { font-size: 1rem; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); font-size: 0.9rem; }
+  .small { font-size: 0.85rem; }
+  .btn {
+    padding: 9px 16px; border-radius: 9px; border: 1px solid var(--accent);
+    background: var(--accent); color: var(--accent-ink); font-size: 0.95rem; font-weight: 600; cursor: pointer;
+    font-family: inherit;
+  }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .error { color: var(--warn); }
+  input[type=password], input[type=text] {
+    font-size: 1rem; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--card); color: var(--ink); width: 100%; max-width: 340px; font-family: inherit;
+  }
+  .key-card { max-width: 560px; margin: 40px auto; }
+  .banner { background: #fff5d9; border: 1px solid #ecd58f; color: #3b3a37; padding: 9px 14px; border-radius: 10px; font-size: 0.9rem; margin-bottom: 14px; }
+
+  /* top bar */
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-end; margin-bottom: 14px; }
+  .seg { display: inline-flex; border: 1px solid var(--accent); border-radius: 9px; overflow: hidden; }
+  .seg button { border: 0; background: transparent; color: var(--accent); padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+
+  /* counts */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .tile .n { font-size: 1.7rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tile .l { color: var(--muted); font-size: 0.85rem; }
+
+  /* funnel */
+  .funnel { display: grid; grid-template-columns: minmax(96px, max-content) 1fr minmax(84px, max-content); gap: 6px 10px; align-items: center; font-size: 0.9rem; }
+  .funnel .track { background: var(--grid); border-radius: 4px; height: 18px; position: relative; }
+  .funnel .fill { background: var(--bar); height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .funnel .num { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+  /* charts */
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .chart { border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+  .chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart svg text { fill: var(--muted); font-size: 12px; font-family: inherit; }
+  .chart svg .val { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+  .chart .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 8px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .empty { color: var(--muted); font-size: 0.9rem; padding: 30px 0; text-align: center; }
+  details.nums { margin-top: 6px; font-size: 0.85rem; }
+  details.nums summary { cursor: pointer; color: var(--accent); }
+  details.nums table { margin-top: 6px; }
+
+  /* tables */
+  .tablewrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+  #people th { cursor: pointer; user-select: none; }
+  #people th:hover { color: var(--accent); }
+  #people td:first-child, #people th:first-child { position: sticky; left: 0; background: var(--card); }
+  #people thead th:first-child { z-index: 2; }
+  .simple td, .simple th { padding: 4px 10px 4px 0; }
+
+  /* t-test */
+  details.check > summary { cursor: pointer; font-size: 1.2rem; font-weight: 700; }
+  .stats { display: grid; grid-template-columns: max-content max-content; gap: 4px 18px; font-variant-numeric: tabular-nums; margin: 12px 0; }
+  .stats dt { color: var(--muted); }
+  .stats dd { margin: 0; font-weight: 600; }
+  ul.cond { padding-left: 20px; margin: 0 0 12px; }
+  ul.cond li { margin-bottom: 6px; }
+
+  #tip {
+    position: fixed; pointer-events: none; z-index: 10; display: none; max-width: 260px;
+    background: var(--ink); color: var(--card); font-size: 0.82rem; padding: 6px 9px; border-radius: 7px;
+  }
+
+  @media (max-width: 760px) {
+    .charts { grid-template-columns: minmax(0, 1fr); }
+    .card { padding: 16px 14px; }
+    .chart svg text { font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="root"></div>
+<div id="tip" role="tooltip"></div>
+
+<script>
+/* ===================== SETTINGS ===================== */
+// The same Google Apps Script web app URL that's in the survey's index.html.
+// It should start with https://script.google.com/ and end with /exec
+const SCRIPT_URL = "PASTE_YOUR_SCRIPT_URL_HERE";
+/* ==================================================== */
+
+const LIVE_OK = /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(SCRIPT_URL);
+const KEY_STORE = "qrs_dashboard_key";
+const QUIET_MINS = 30; // not finished + no update for this long = probably quit
+
+// Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
+const ITEMS = [
+  { key: "joke_brother", type: "Joke", labelA: "AI" },
+  { key: "story_lighthouse", type: "Short story", labelA: "Person" },
+  { key: "poem_rain", type: "Poem", labelA: "AI" },
+  { key: "review_umbrella", type: "Product review", labelA: "Person" },
+  { key: "joke_plant", type: "Joke", labelA: "Person" },
+  { key: "story_oak", type: "Short story", labelA: "AI" },
+  { key: "poem_dog", type: "Poem", labelA: "Person" },
+  { key: "review_alarm", type: "Product review", labelA: "AI" }
+];
+const TYPES = ["Joke", "Short story", "Poem", "Product review"];
+const AI_USE_OPTIONS = ["Never", "A few times a month or less", "About once a week", "A few times a week", "Every day"];
+const AI_USE_SHORT = ["Never", "≤ Monthly", "Weekly", "Few/week", "Daily"]; // short names for the chart axis
+const AGE_OPTIONS = ["Under 18", "18 to 24", "25 to 34", "35 to 49", "50 to 64", "65 or older", "Prefer not to say"];
+const ITEM_FIELDS = ["label", "rating", "first_rating", "changes", "secs", "visits", "position"];
+const BASE_FIELDS = [
+  "id", "group", "pair", "status", "started_at", "last_update", "finished_at",
+  "total_secs", "furthest_reached", "last_screen", "item_order",
+  "back_count", "back_secs", "review_secs", "review_edits", "ai_use", "age_range"
+];
+// Same columns, same order, as the Google Sheet (and Code.gs).
+const HEADERS = BASE_FIELDS.concat(...ITEMS.map((it) => ITEM_FIELDS.map((f) => it.key + "_" + f)), ["seq"]);
+const LONG_HEADERS = ["id", "group", "piece", "type", "label", "rating", "first_rating", "changes", "secs", "visits", "position"];
+const STEPS = ["Piece 1", "Piece 2", "Piece 3", "Piece 4", "Piece 5", "Piece 6", "Piece 7", "Piece 8", "About you", "Review", "Submitted"];
+
+const root = document.getElementById("root");
+const tip = document.getElementById("tip");
+
+let D = null; // { source: "live" | "demo", headers, people, loadedAt, now }
+let filterAll = false; // false = Finished only (default), true = Everyone
+let sortCol = "started_at", sortDir = 1;
+
+/* ===================== small helpers ===================== */
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function drop(k) { try { localStorage.removeItem(k); } catch (e) {} }
+function num(v) { if (v === "" || v === null || v === undefined) return null; const n = Number(v); return isFinite(n) ? n : null; }
+function fmt(n, d) { if (n === null || n === undefined || !isFinite(n)) return "–"; return Number(n).toFixed(d === undefined ? 2 : d); }
+function pct(a, b) { return b ? Math.round((a / b) * 100) + "%" : "–"; }
+function toDate(v) { if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d; }
+function timeText(d) { return d ? d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""; }
+function labelFor(item, group) { if (group === "A") return item.labelA; if (group === "B") return item.labelA === "AI" ? "Person" : "AI"; return ""; }
+
+/* ===================== statistics ===================== */
+const Stats = (function () {
+  function mean(a) { return a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN; }
+  function sd(a) {
+    if (a.length < 2) return NaN;
+    const m = mean(a);
+    return Math.sqrt(a.reduce((s, x) => s + (x - m) * (x - m), 0) / (a.length - 1));
+  }
+  function quantile(a, q) {
+    const s = a.slice().sort((x, y) => x - y);
+    if (!s.length) return NaN;
+    const pos = (s.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+  }
+  // log of the gamma function (Lanczos approximation, accurate to ~15 digits)
+  function lgamma(x) {
+    const g = 7, c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+      -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+    x -= 1;
+    let a = c[0];
+    const t = x + g + 0.5;
+    for (let i = 1; i < g + 2; i++) a += c[i] / (x + i);
+    return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+  }
+  // continued fraction for the incomplete beta function (Numerical Recipes "betacf")
+  function betacf(a, b, x) {
+    const MAXIT = 300, EPS = 3e-16, FPMIN = 1e-300;
+    const qab = a + b, qap = a + 1, qam = a - 1;
+    let c = 1, d = 1 - (qab * x) / qap;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= MAXIT; m++) {
+      const m2 = 2 * m;
+      let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+      d = 1 + aa * d; if (Math.abs(d) < FPMIN) d = FPMIN;
+      c = 1 + aa / c; if (Math.abs(c) < FPMIN) c = FPMIN;
+      d = 1 / d; h *= d * c;
+      aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+      d = 1 + aa * d; if (Math.abs(d) < FPMIN) d = FPMIN;
+      c = 1 + aa / c; if (Math.abs(c) < FPMIN) c = FPMIN;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < EPS) break;
+    }
+    return h;
+  }
+  // regularized incomplete beta function I_x(a, b)
+  function ibeta(x, a, b) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    if (x < (a + 1) / (a + b + 2)) return (bt * betacf(a, b, x)) / a;
+    return 1 - (bt * betacf(b, a, 1 - x)) / b;
+  }
+  // P(T <= t) for a t-distribution with df degrees of freedom
+  function tcdf(t, df) {
+    const x = df / (df + t * t);
+    const tail = 0.5 * ibeta(x, df / 2, 0.5); // P(T > |t|)
+    return t >= 0 ? 1 - tail : tail;
+  }
+  // two-sided p-value: P(|T| >= |t|)
+  function tTwoSided(t, df) { return ibeta(df / (df + t * t), df / 2, 0.5); }
+  // the t value with P(T <= t) = p (found by bisection)
+  function tinv(p, df) {
+    let lo = -1e3, hi = 1e3;
+    for (let i = 0; i < 200; i++) {
+      const mid = (lo + hi) / 2;
+      if (tcdf(mid, df) < p) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+  // Paired t-test on each person's difference (Person avg minus AI avg). H0: true mean difference = 0.
+  function pairedT(diffs) {
+    const n = diffs.length;
+    if (n < 2) return { n };
+    const m = mean(diffs), s = sd(diffs), se = s / Math.sqrt(n), df = n - 1;
+    const t = m / se;
+    const p = se === 0 ? (m === 0 ? 1 : 0) : tTwoSided(t, df);
+    const tstar = tinv(0.975, df);
+    return { n, mean: m, sd: s, se, t, df, p, tstar, lo: m - tstar * se, hi: m + tstar * se };
+  }
+  // 95% confidence interval for a mean (for error bars)
+  function ci95(a) {
+    if (a.length < 2) return [NaN, NaN];
+    const m = mean(a), se = sd(a) / Math.sqrt(a.length), t = tinv(0.975, a.length - 1);
+    return [m - t * se, m + t * se];
+  }
+  function skew(a) {
+    const n = a.length, m = mean(a), s = sd(a);
+    if (n < 3 || !s) return 0;
+    return (n / ((n - 1) * (n - 2))) * a.reduce((acc, x) => acc + Math.pow((x - m) / s, 3), 0);
+  }
+  function outliers(a) {
+    const q1 = quantile(a, 0.25), q3 = quantile(a, 0.75), iqr = q3 - q1;
+    return a.filter((x) => x < q1 - 1.5 * iqr || x > q3 + 1.5 * iqr);
+  }
+  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers };
+})();
+window.Stats = Stats;
+
+/* ===================== turning rows into people ===================== */
+function stepLevel(furthest, status) {
+  if (status === "finished" || furthest === "submitted") return 11;
+  const m = /^piece (\d) of 8/.exec(furthest || "");
+  if (m) return Number(m[1]);
+  if (furthest === "about you page") return 9;
+  if (furthest === "review page") return 10;
+  return 1; // tapped Start: they were shown piece 1
+}
+
+function makePerson(raw, nowMs) {
+  const p = { raw, id: String(raw.id || ""), group: raw.group, pair: num(raw.pair), status: raw.status || "" };
+  p.finished = p.status === "finished";
+  p.level = stepLevel(raw.furthest_reached, p.status);
+  p.lastUpdate = toDate(raw.last_update);
+  p.quiet = !p.finished && (!p.lastUpdate || nowMs - p.lastUpdate.getTime() > QUIET_MINS * 60000);
+  p.back = num(raw.back_count) || 0;
+  p.aiUse = raw.ai_use || "";
+  p.pieces = ITEMS.map((it) => ({
+    key: it.key, type: it.type,
+    label: raw[it.key + "_label"] || labelFor(it, p.group),
+    rating: num(raw[it.key + "_rating"]),
+    secs: num(raw[it.key + "_secs"]),
+    visits: num(raw[it.key + "_visits"])
+  }));
+  const r = (lab) => p.pieces.filter((x) => x.label === lab && x.rating !== null).map((x) => x.rating);
+  const s = (lab) => p.pieces.filter((x) => x.label === lab && x.visits > 0 && x.secs !== null).map((x) => x.secs);
+  p.aiRatings = r("AI"); p.personRatings = r("Person");
+  p.aiMean = p.aiRatings.length ? Stats.mean(p.aiRatings) : null;
+  p.personMean = p.personRatings.length ? Stats.mean(p.personRatings) : null;
+  p.diff = p.aiMean !== null && p.personMean !== null ? p.personMean - p.aiMean : null;
+  const sa = s("AI"), sp = s("Person");
+  p.aiSecs = sa.length ? Stats.mean(sa) : null;
+  p.personSecs = sp.length ? Stats.mean(sp) : null;
+  return p;
+}
+
+function setData(source, headers, rows, nowMs) {
+  const objs = rows.map((r) => {
+    if (!Array.isArray(r)) return r;
+    const o = {};
+    headers.forEach((h, i) => { o[h] = r[i]; });
+    return o;
+  }).filter((o) => o && o.id);
+  D = { source, headers: headers.length ? headers : HEADERS, rows: objs, people: objs.map((o) => makePerson(o, nowMs)), loadedAt: new Date(), now: nowMs };
+}
+
+function shown() { return D.people.filter((p) => filterAll || p.finished); }
+
+/* ===================== demo data ===================== */
+function demoRows(seed) {
+  let s = seed >>> 0;
+  const rand = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const normal = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const pick = (a, w) => { let x = rand() * w.reduce((t, y) => t + y, 0); for (let i = 0; i < a.length; i++) { x -= w[i]; if (x < 0) return a[i]; } return a[a.length - 1]; };
+  const quality = { joke_brother: 6.2, story_lighthouse: 7.1, poem_rain: 6.4, review_umbrella: 6.8, joke_plant: 6.9, story_oak: 7.3, poem_dog: 6.6, review_alarm: 6.0 };
+  const nowMs = Date.now();
+  const rows = [];
+  const N = 64;
+  let first = "A";
+  for (let n = 0; n < N; n++) {
+    let group;
+    if (n % 2 === 0) { group = rand() < 0.5 ? "A" : "B"; first = group; } else group = first === "A" ? "B" : "A";
+    const pair = Math.floor(n / 2) + 1;
+    const startMs = nowMs - (3 * 24 * 3600e3) * (1 - n / N) - rand() * 600e3;
+    const aiUse = pick(AI_USE_OPTIONS, [8, 18, 22, 28, 24]);
+    const aiIdx = AI_USE_OPTIONS.indexOf(aiUse);
+    const bias = 0.95 - 0.22 * aiIdx + normal() * 0.6; // heavy AI users care less about the label
+    const personBase = normal() * 1.1;
+    const order = ITEMS.map((_, i) => i).sort(() => rand() - 0.5);
+    const recent = n >= N - 3; // the last few started minutes ago and are still going
+    // where they stop: 11 = submitted, 1-10 = stopped on that step (most finish)
+    const stopAt = recent ? 2 + (n % 5) : rand() < 0.8 ? 11 : 1 + Math.floor(rand() * 10);
+    const r = { id: "p_" + Math.floor(rand() * 36 ** 6).toString(36) + Math.floor(startMs).toString(36), group, pair };
+    let total = 0, backCount = 0, backSecs = 0;
+    order.forEach((idx, pos) => {
+      const it = ITEMS[idx], label = labelFor(it, group), k = it.key + "_";
+      r[k + "label"] = label;
+      r[k + "position"] = pos + 1;
+      const reached = stopAt > pos + 1 || stopAt === 11 || (stopAt === pos + 1);
+      if (!reached) { r[k + "rating"] = ""; r[k + "first_rating"] = ""; r[k + "changes"] = 0; r[k + "secs"] = 0; r[k + "visits"] = 0; return; }
+      const rated = stopAt > pos + 1 || stopAt === 11;
+      let secs = Math.exp(Math.log(14) + 0.45 * normal()) * (label === "AI" ? 0.92 : 1);
+      let visits = 1;
+      if (rand() < 0.12) { visits = 2; backCount++; const extra = 2 + rand() * 5; secs += extra; backSecs += extra; }
+      secs = Math.round(secs * 10) / 10; total += secs;
+      r[k + "secs"] = secs; r[k + "visits"] = visits;
+      if (rated) {
+        const v = Math.max(1, Math.min(10, Math.round(quality[it.key] + personBase + (label === "Person" ? bias / 2 : -bias / 2) + normal() * 1.3)));
+        const changed = rand() < 0.1;
+        r[k + "first_rating"] = changed ? Math.max(1, Math.min(10, v + (rand() < 0.5 ? -1 : 1))) : v;
+        r[k + "rating"] = v; r[k + "changes"] = changed ? 1 : 0;
+      } else { r[k + "rating"] = ""; r[k + "first_rating"] = ""; r[k + "changes"] = 0; }
+    });
+    const finished = stopAt === 11;
+    const level = stopAt;
+    let reviewSecs = 0, edits = 0;
+    if (level >= 10) { reviewSecs = Math.round((6 + rand() * 12) * 10) / 10; if (rand() < 0.2) { edits = 1; backCount++; } total += reviewSecs; }
+    if (level >= 9) { total += 7 + rand() * 5; r.ai_use = aiUse; r.age_range = pick(AGE_OPTIONS, [30, 38, 10, 8, 6, 2, 6]); }
+    else { r.ai_use = ""; r.age_range = ""; }
+    const endMs = startMs + total * 1000 + 4000;
+    r.status = finished ? "finished" : "in progress";
+    r.started_at = new Date(startMs).toISOString();
+    r.last_update = new Date(recent ? nowMs - rand() * 240e3 : endMs).toISOString();
+    r.finished_at = finished ? new Date(endMs).toISOString() : "";
+    r.total_secs = Math.round(total * 10) / 10;
+    const stepText = (l) => l <= 8 ? "piece " + l + " of 8" : l === 9 ? "about you page" : "review page";
+    r.furthest_reached = finished ? "submitted" : stepText(level);
+    r.last_screen = finished ? "submitted" : level <= 8 ? "piece " + level + " of 8 (" + ITEMS[order[level - 1]].key + ")" : stepText(level);
+    r.item_order = order.map((i) => ITEMS[i].key).join(" > ");
+    r.back_count = backCount; r.back_secs = Math.round(backSecs * 10) / 10;
+    r.review_secs = reviewSecs; r.review_edits = edits;
+    r.seq = finished ? 4 : 2;
+    rows.push(r);
+  }
+  return { rows, nowMs };
+}
+
+/* ===================== loading ===================== */
+async function loadLive(key) {
+  if (!LIVE_OK) throw new Error("The script link in dashboard/index.html isn't set up yet.");
+  // The password only ever goes to your own Apps Script (script.google.com), nowhere else.
+  const r = await fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify({ action: "data", key }) });
+  const j = await r.json();
+  if (!j.ok) { const e = new Error(j.error || "Couldn't load the data."); e.badKey = j.error === "wrong password"; throw e; }
+  setData("live", j.headers || HEADERS, j.rows || [], Date.now());
+}
+
+function loadDemo() {
+  const d = demoRows(20261215);
+  setData("demo", HEADERS, d.rows, d.nowMs);
+}
+
+async function refresh() {
+  const btn = document.getElementById("refresh");
+  if (btn) { btn.disabled = true; btn.textContent = "Loading…"; }
+  try {
+    if (D.source === "demo") loadDemo(); else await loadLive(load(KEY_STORE));
+    renderDash();
+  } catch (e) {
+    if (e.badKey) { drop(KEY_STORE); D = null; return renderKey(e.message); }
+    if (btn) { btn.disabled = false; btn.textContent = "Refresh"; }
+    document.getElementById("loadErr").textContent = "Couldn't refresh: " + e.message;
+  }
+}
+
+/* ===================== key screen ===================== */
+function renderKey(msg) {
+  root.innerHTML = `
+    <div class="card key-card">
+      <h1>Survey dashboard</h1>
+      <p class="muted">Type your dashboard password. You got it when you ran <code>setup()</code> in Apps Script.
+      It's saved on this device only, and it's only ever sent to your own Google Apps Script.</p>
+      ${LIVE_OK ? "" : `<div class="banner">The script link isn't set up in this page yet, so only demo data works.</div>`}
+      <form id="keyForm" class="row" autocomplete="off">
+        <input type="password" id="key" placeholder="Dashboard password" aria-label="Dashboard password" ${LIVE_OK ? "" : "disabled"}>
+        <button class="btn" id="open" type="submit" ${LIVE_OK ? "" : "disabled"}>Open</button>
+      </form>
+      <p class="error" id="keyErr" style="margin-top:10px">${esc(msg || "")}</p>
+      <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+      <p class="muted">Just want to look around? Demo data is made up, but it looks like real responses.</p>
+      <button class="btn ghost" id="demo" type="button">Use demo data</button>
+    </div>`;
+  document.getElementById("keyForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const key = document.getElementById("key").value.trim();
+    if (!key) return;
+    const b = document.getElementById("open");
+    b.disabled = true; b.textContent = "Checking…";
+    try { await loadLive(key); save(KEY_STORE, key); renderDash(); }
+    catch (e) { b.disabled = false; b.textContent = "Open"; document.getElementById("keyErr").textContent = e.message; }
+  };
+  document.getElementById("demo").onclick = () => { loadDemo(); renderDash(); };
+}
+
+function forgetKey() { drop(KEY_STORE); D = null; renderKey(""); }
+
+/* ===================== SVG chart helpers ===================== */
+function niceTicks(lo, hi, count) {
+  const span = hi - lo || 1;
+  const step0 = span / (count || 5);
+  const mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || step0;
+  const out = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6);
+  return out;
+}
+function scale(d0, d1, r0, r1) { return (v) => r0 + ((v - d0) / (d1 - d0 || 1)) * (r1 - r0); }
+// a bar with 4px rounded corners on the end away from the baseline
+function barPath(x, y0, w, y1) {
+  const up = y1 < y0, h = Math.abs(y1 - y0), r = Math.min(4, h, w / 2);
+  if (h < 0.5) return "";
+  if (up) return `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`;
+  return `M${x},${y0}V${y1 - r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 - r}V${y0}Z`;
+}
+function yAxis(ticks, y, x0, x1, fmtTick) {
+  return ticks.map((t) => `<line x1="${x0}" x2="${x1}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/>
+    <text x="${x0 - 6}" y="${y(t) + 4}" text-anchor="end">${fmtTick ? fmtTick(t) : t}</text>`).join("");
+}
+function svg(w, h, label, inner) { return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">${inner}</svg>`; }
+function legend(items) { return `<div class="legend">${items.map(([c, t]) => `<span><span class="sw" style="background:${c}"></span>${esc(t)}</span>`).join("")}</div>`; }
+function numsTable(head, rows) {
+  return `<details class="nums"><summary>Show the numbers</summary><table class="simple"><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
+}
+function chartCard(id, title, sub, body) {
+  return `<div class="chart" id="${id}"><h3>${esc(title)}</h3><div class="sub">${sub}</div>${body}</div>`;
+}
+const COLOR = { AI: "var(--ai)", Person: "var(--person)" };
+const LABEL_NAME = { AI: "AI label", Person: "Person label" };
+
+/* 1. mean rating by label, with each person's average as a dot and a 95% CI */
+function chartByLabel(people) {
+  const groups = ["AI", "Person"].map((lab) => {
+    const vals = people.map((p) => lab === "AI" ? p.aiMean : p.personMean).filter((v) => v !== null);
+    return { lab, vals, ids: people.filter((p) => (lab === "AI" ? p.aiMean : p.personMean) !== null).map((p) => p.id), m: Stats.mean(vals), ci: Stats.ci95(vals) };
+  });
+  if (!groups[0].vals.length) return chartCard("c-label", "Mean rating by label", "", `<div class="empty">No ratings yet.</div>`);
+  const W = 420, H = 270, L = 36, R = 12, T = 12, B = 30;
+  const y = scale(1, 10, H - B, T), band = (W - L - R) / 2;
+  let g = yAxis([2, 4, 6, 8, 10], y, L, W - R);
+  groups.forEach((gr, gi) => {
+    const cx = L + band * gi + band / 2;
+    gr.vals.forEach((v, i) => {
+      const jx = cx + (((i * 0.618034) % 1) - 0.5) * band * 0.5;
+      g += `<circle cx="${jx}" cy="${y(v)}" r="3.5" fill="${COLOR[gr.lab]}" fill-opacity="0.35"/>
+        <circle cx="${jx}" cy="${y(v)}" r="8" fill="transparent" data-tip="${esc(gr.ids[i])}: ${fmt(v)} average with the ${LABEL_NAME[gr.lab]}"/>`;
+    });
+    const [lo, hi] = gr.ci;
+    if (isFinite(lo)) g += `<line x1="${cx}" x2="${cx}" y1="${y(lo)}" y2="${y(hi)}" stroke="var(--ink)" stroke-width="2"/>
+      <line x1="${cx - 8}" x2="${cx + 8}" y1="${y(lo)}" y2="${y(lo)}" stroke="var(--ink)" stroke-width="2"/>
+      <line x1="${cx - 8}" x2="${cx + 8}" y1="${y(hi)}" y2="${y(hi)}" stroke="var(--ink)" stroke-width="2"/>`;
+    g += `<rect x="${cx - 16}" y="${y(gr.m) - 3}" width="32" height="6" rx="3" fill="${COLOR[gr.lab]}" stroke="var(--card)" stroke-width="2"
+        data-tip="${LABEL_NAME[gr.lab]}: mean ${fmt(gr.m)} (95% CI ${fmt(lo)} to ${fmt(hi)}), n = ${gr.vals.length}"/>
+      <text class="val" x="${cx + 22}" y="${y(gr.m) + 4}">${fmt(gr.m)}</text>
+      <text x="${cx}" y="${H - 8}" text-anchor="middle">${LABEL_NAME[gr.lab]}</text>`;
+  });
+  return chartCard("c-label", "Mean rating by label",
+    "Each dot is one person's average rating for the 4 pieces with that label. The bar is the mean; the black line is its 95% confidence interval.",
+    svg(W, H, "Mean rating by label", g) +
+    numsTable(["Label", "n", "Mean", "SD", "95% CI"], groups.map((gr) => [LABEL_NAME[gr.lab], gr.vals.length, fmt(gr.m), fmt(Stats.sd(gr.vals)), fmt(gr.ci[0]) + " to " + fmt(gr.ci[1])])));
+}
+
+/* 2. mean rating by label within each type: grouped bars */
+function chartByType(people) {
+  const cells = [];
+  TYPES.forEach((type) => ["AI", "Person"].forEach((lab) => {
+    const vals = [];
+    people.forEach((p) => p.pieces.forEach((x) => { if (x.type === type && x.label === lab && x.rating !== null) vals.push(x.rating); }));
+    cells.push({ type, lab, vals, m: vals.length ? Stats.mean(vals) : null });
+  }));
+  if (!cells.some((c) => c.vals.length)) return chartCard("c-type", "Mean rating by label, for each type", "", `<div class="empty">No ratings yet.</div>`);
+  const W = 420, H = 270, L = 30, R = 8, T = 12, B = 30;
+  const y = scale(0, 10, H - B, T), band = (W - L - R) / TYPES.length, bw = Math.min(30, band * 0.32);
+  let g = yAxis([0, 2, 4, 6, 8, 10], y, L, W - R);
+  TYPES.forEach((type, ti) => {
+    const cx = L + band * ti + band / 2;
+    ["AI", "Person"].forEach((lab, li) => {
+      const c = cells.find((z) => z.type === type && z.lab === lab);
+      const x = li === 0 ? cx - bw - 1 : cx + 1; // 2px gap between the pair
+      if (c.m !== null) g += `<path d="${barPath(x, y(0), bw, y(c.m))}" fill="${COLOR[lab]}" data-tip="${esc(type)}, ${LABEL_NAME[lab]}: mean ${fmt(c.m)} (n = ${c.vals.length} ratings)"/>`;
+    });
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(type === "Product review" ? "Review" : type === "Short story" ? "Story" : type)}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  return chartCard("c-type", "Mean rating by label, for each type",
+    "Every person saw one piece of each type with each label.",
+    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, "Mean rating by label within each type", g) +
+    numsTable(["Type", "AI mean", "Person mean", "n each"], TYPES.map((t) => {
+      const a = cells.find((c) => c.type === t && c.lab === "AI"), b = cells.find((c) => c.type === t && c.lab === "Person");
+      return [t, fmt(a.m), fmt(b.m), a.vals.length + " / " + b.vals.length];
+    })));
+}
+
+/* 3. dot plot of each person's difference */
+function chartDiffs(people) {
+  const ps = people.filter((p) => p.diff !== null);
+  if (!ps.length) return chartCard("c-diff", "Each person's difference", "", `<div class="empty">No one has rated both labels yet.</div>`);
+  const vals = ps.map((p) => Math.round(p.diff * 4) / 4); // nearest 0.25
+  const lo = Math.min(-2, Math.floor(Math.min(...vals))), hi = Math.max(2, Math.ceil(Math.max(...vals)));
+  const W = 420, H = 250, L = 14, R = 14, T = 12, B = 40;
+  const x = scale(lo, hi, L, W - R);
+  const stacks = {};
+  vals.forEach((v) => { stacks[v] = (stacks[v] || 0) + 1; });
+  const maxStack = Math.max(...Object.values(stacks));
+  const rr = Math.max(2.5, Math.min(6, (H - T - B) / (2 * maxStack) - 0.5, (x(0.25) - x(0)) / 2 - 0.5));
+  let g = "";
+  niceTicks(lo, hi, hi - lo > 8 ? 6 : hi - lo).forEach((t) => {
+    g += `<text x="${x(t)}" y="${H - B + 18}" text-anchor="middle">${t > 0 ? "+" + t : t}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="var(--muted)"/>
+        <line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+  const seen = {};
+  ps.forEach((p, i) => {
+    const v = vals[i], k = seen[v] = (seen[v] || 0) + 1;
+    const cy = H - B - rr - 1 - (k - 1) * (2 * rr + 1);
+    const col = v > 0 ? COLOR.Person : v < 0 ? COLOR.AI : "var(--neutral)";
+    g += `<circle cx="${x(v)}" cy="${cy}" r="${rr}" fill="${col}" stroke="var(--card)" stroke-width="1"/>
+      <circle cx="${x(v)}" cy="${cy}" r="${Math.max(rr, 7)}" fill="transparent" data-tip="${esc(p.id)}: ${p.diff > 0 ? "+" : ""}${fmt(p.diff)} (Person ${fmt(p.personMean)}, AI ${fmt(p.aiMean)})"/>`;
+  });
+  const m = Stats.mean(ps.map((p) => p.diff));
+  g += `<path d="M${x(m)},${H - B + 22} l-5,8 h10 z" fill="var(--ink)" data-tip="Mean difference: ${fmt(m)}"/>
+        <text x="${x(m) + 8}" y="${H - B + 31}" class="val">mean ${m > 0 ? "+" : ""}${fmt(m)}</text>`;
+  const pos = ps.filter((p) => p.diff > 0).length, neg = ps.filter((p) => p.diff < 0).length;
+  return chartCard("c-diff", "Each person's difference (Person avg − AI avg)",
+    "Right of the dashed line = rated the “Person” pieces higher. Left = rated the “AI” pieces higher.",
+    legend([[COLOR.Person, `Person higher (${pos})`], [COLOR.AI, `AI higher (${neg})`], ["var(--neutral)", `No difference (${ps.length - pos - neg})`]]) +
+    svg(W, H, "Dot plot of each person's difference", g) +
+    numsTable(["Difference", "People"], Object.keys(stacks).map(Number).sort((a, b) => a - b).map((v) => [(v > 0 ? "+" : "") + v.toFixed(2), stacks[v]])));
+}
+
+/* 4. average seconds per piece by label */
+function chartSecs(people) {
+  const g2 = ["AI", "Person"].map((lab) => {
+    const vals = people.map((p) => lab === "AI" ? p.aiSecs : p.personSecs).filter((v) => v !== null);
+    return { lab, vals, m: vals.length ? Stats.mean(vals) : null, ci: Stats.ci95(vals) };
+  });
+  if (g2[0].m === null && g2[1].m === null) return chartCard("c-secs", "Average seconds per piece", "", `<div class="empty">No timing data yet.</div>`);
+  const top = Math.max(...g2.map((g) => Math.max(g.m || 0, isFinite(g.ci[1]) ? g.ci[1] : 0))) * 1.12 || 1;
+  const W = 420, H = 250, L = 36, R = 12, T = 12, B = 30;
+  const y = scale(0, top, H - B, T), band = (W - L - R) / 2, bw = 64;
+  let g = yAxis(niceTicks(0, top, 5), y, L, W - R);
+  g2.forEach((gr, i) => {
+    const cx = L + band * i + band / 2;
+    if (gr.m !== null) {
+      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(gr.m))}" fill="${COLOR[gr.lab]}" data-tip="${LABEL_NAME[gr.lab]}: ${fmt(gr.m, 1)} seconds per piece on average (n = ${gr.vals.length} people)"/>
+            <text class="val" x="${cx + bw / 2 + 6}" y="${y(gr.m) + 4}">${fmt(gr.m, 1)} s</text>`;
+      if (isFinite(gr.ci[0])) g += `<line x1="${cx}" x2="${cx}" y1="${y(Math.max(0, gr.ci[0]))}" y2="${y(gr.ci[1])}" stroke="var(--ink)" stroke-width="2"/>
+            <line x1="${cx - 6}" x2="${cx + 6}" y1="${y(gr.ci[1])}" y2="${y(gr.ci[1])}" stroke="var(--ink)" stroke-width="2"/>
+            <line x1="${cx - 6}" x2="${cx + 6}" y1="${y(Math.max(0, gr.ci[0]))}" y2="${y(Math.max(0, gr.ci[0]))}" stroke="var(--ink)" stroke-width="2"/>`;
+    }
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${LABEL_NAME[gr.lab]}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  return chartCard("c-secs", "Average seconds per piece",
+    "Each person's average time on the pieces with that label, then averaged across people. Black lines are 95% confidence intervals.",
+    svg(W, H, "Average seconds per piece by label", g) +
+    numsTable(["Label", "n", "Mean secs", "95% CI"], g2.map((gr) => [LABEL_NAME[gr.lab], gr.vals.length, fmt(gr.m, 1), fmt(gr.ci[0], 1) + " to " + fmt(gr.ci[1], 1)])));
+}
+
+/* 5. average difference by AI-use level */
+function chartByAiUse(people) {
+  const lv = AI_USE_OPTIONS.map((o, i) => {
+    const vals = people.filter((p) => p.aiUse === o && p.diff !== null).map((p) => p.diff);
+    return { o, short: AI_USE_SHORT[i], vals, m: vals.length ? Stats.mean(vals) : null };
+  });
+  if (!lv.some((l) => l.vals.length)) return chartCard("c-aiuse", "Average difference by AI use", "", `<div class="empty">No one has answered the AI question yet.</div>`);
+  const ext = Math.max(1, ...lv.filter((l) => l.m !== null).map((l) => Math.abs(l.m))) * 1.2;
+  const W = 420, H = 270, L = 36, R = 8, T = 14, B = 42;
+  const y = scale(-ext, ext, H - B, T), band = (W - L - R) / lv.length, bw = Math.min(44, band * 0.6);
+  let g = yAxis(niceTicks(-ext, ext, 6), y, L, W - R, (t) => (t > 0 ? "+" : "") + t);
+  lv.forEach((l, i) => {
+    const cx = L + band * i + band / 2;
+    if (l.m !== null) {
+      const col = l.m > 0 ? COLOR.Person : l.m < 0 ? COLOR.AI : "var(--neutral)";
+      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(l.m))}" fill="${col}" data-tip="${esc(l.o)}: average difference ${l.m > 0 ? "+" : ""}${fmt(l.m)} (n = ${l.vals.length})"/>`;
+      g += `<text class="val" x="${cx}" y="${l.m >= 0 ? y(l.m) - 5 : y(l.m) + 14}" text-anchor="middle">${l.m > 0 ? "+" : ""}${fmt(l.m)}</text>`;
+    }
+    g += `<text x="${cx}" y="${H - B + 16}" text-anchor="middle">${esc(l.short)}</text>
+          <text x="${cx}" y="${H - B + 31}" text-anchor="middle">n = ${l.vals.length}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  return chartCard("c-aiuse", "Average difference by AI use",
+    "Above zero = that group rated the “Person” pieces higher on average. Small groups (low n) bounce around a lot.",
+    svg(W, H, "Average difference by AI-use level", g) +
+    numsTable(["AI use", "n", "Mean difference"], lv.map((l) => [l.o, l.vals.length, fmt(l.m)])));
+}
+
+/* 6. back count distribution */
+function chartBack(people) {
+  if (!people.length) return chartCard("c-back", "How many times people went back", "", `<div class="empty">No one yet.</div>`);
+  const CAP = 10;
+  const counts = Array(CAP + 1).fill(0);
+  people.forEach((p) => { counts[Math.min(CAP, p.back)]++; });
+  let last = counts.length - 1;
+  while (last > 3 && counts[last] === 0) last--;
+  const shownCounts = counts.slice(0, last + 1);
+  const top = Math.max(...shownCounts) * 1.15 || 1;
+  const W = 420, H = 250, L = 36, R = 8, T = 12, B = 34;
+  const y = scale(0, top, H - B, T), band = (W - L - R) / shownCounts.length, bw = band - 2;
+  let g = yAxis(niceTicks(0, top, 5).filter((t) => Number.isInteger(t)), y, L, W - R);
+  shownCounts.forEach((c, i) => {
+    const x0 = L + band * i + 1, name = i === CAP ? CAP + "+" : String(i);
+    if (c) g += `<path d="${barPath(x0, y(0), bw, y(c))}" fill="var(--bar)" data-tip="Went back ${name} time${name === "1" ? "" : "s"}: ${c} ${c === 1 ? "person" : "people"}"/>`;
+    g += `<text x="${x0 + bw / 2}" y="${H - B + 16}" text-anchor="middle">${name}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>
+        <text x="${(L + W - R) / 2}" y="${H - 2}" text-anchor="middle">times they went back (Back button or Edit)</text>`;
+  return chartCard("c-back", "How many times people went back", "Bar height = number of people.",
+    svg(W, H, "Back count distribution", g) +
+    numsTable(["Times back", "People"], shownCounts.map((c, i) => [i === CAP ? CAP + "+" : i, c])));
+}
+
+/* ===================== sections ===================== */
+function countsSection() {
+  const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
+  const quit = notFin.filter((p) => p.quiet).length;
+  const pairs = new Set(all.map((p) => p.pair).filter((v) => v !== null));
+  const bothDone = [...pairs].filter((pr) => fin.filter((p) => p.pair === pr).length === 2).length;
+  const tile = (n, l) => `<div class="tile"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  return `<section class="card" id="counts"><h2>Live counts</h2><div class="tiles">
+    ${tile(all.length, "started")}
+    ${tile(fin.length, "finished")}
+    ${tile(notFin.length, `not finished<br>(${notFin.length - quit} still going, ${quit} likely quit)`)}
+    ${tile(pct(fin.length, all.length), "completion rate")}
+    ${tile(fin.filter((p) => p.group === "A").length + " / " + fin.filter((p) => p.group === "B").length, "finished in Group A / Group B")}
+    ${tile(pairs.size, `pairs handed out<br>(${bothDone} with both people finished)`)}
+  </div><p class="muted small" style="margin:10px 0 0">“Likely quit” = not finished and no update for ${QUIET_MINS}+ minutes. These counts always include everyone.</p></section>`;
+}
+
+function quitSection() {
+  const all = D.people;
+  const reach = STEPS.map((_, i) => all.filter((p) => p.level >= i + 1).length);
+  const max = all.length || 1;
+  const funnel = STEPS.map((s, i) => `
+    <div>${esc(s)}</div>
+    <div class="track"><div class="fill" style="width:${(reach[i] / max) * 100}%" data-tip="${esc(s)}: ${reach[i]} of ${all.length} reached it"></div></div>
+    <div class="num">${reach[i]} (${pct(reach[i], all.length)})</div>`).join("");
+  const quitters = all.filter((p) => !p.finished).sort((a, b) => a.level - b.level);
+  const list = quitters.length ? `<div class="tablewrap" style="max-height:300px"><table id="quitters"><thead><tr>
+      <th>id</th><th>group</th><th>stopped at</th><th>last screen</th><th>active secs</th><th>last update</th><th>status</th></tr></thead><tbody>
+      ${quitters.map((p) => `<tr><td>${esc(p.id)}</td><td>${esc(p.group)}</td><td>${esc(STEPS[p.level - 1])}</td><td>${esc(p.raw.last_screen)}</td>
+        <td>${esc(p.raw.total_secs)}</td><td>${esc(timeText(p.lastUpdate))}</td><td>${p.quiet ? "likely quit" : "still going?"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No one has quit. Everyone who started has finished.</p>`;
+  return `<section class="card" id="quit"><h2>Where people quit</h2>
+    <p class="muted">How many people reached each step (out of everyone who tapped Start).</p>
+    <div class="funnel">${funnel}</div>
+    <h3 style="margin-top:20px">Everyone who hasn't finished (${quitters.length})</h3>
+    <p class="muted small">“Stopped at” is the furthest step they reached.</p>${list}</section>`;
+}
+
+function graphsSection() {
+  const ps = shown();
+  return `<section class="card" id="graphs"><h2>Graphs</h2>
+    <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details.</p>
+    <div class="charts">${chartByLabel(ps)}${chartByType(ps)}${chartDiffs(ps)}${chartSecs(ps)}${chartByAiUse(ps)}${chartBack(ps)}</div></section>`;
+}
+
+function tableCols() { return D.headers.concat(["difference"]); }
+function cellVal(p, col) { return col === "difference" ? (p.diff === null ? "" : Math.round(p.diff * 1000) / 1000) : p.raw[col]; }
+function cellText(p, col) {
+  const v = cellVal(p, col);
+  if ((col === "started_at" || col === "last_update" || col === "finished_at") && v) return timeText(toDate(v));
+  return v;
+}
+
+function tableSection() {
+  const ps = shown().slice();
+  const cols = tableCols();
+  ps.sort((a, b) => {
+    const x = cellVal(a, sortCol), y = cellVal(b, sortCol);
+    const nx = num(x), ny = num(y);
+    const ex = x === "" || x == null, ey = y === "" || y == null;
+    if (ex !== ey) return ex ? 1 : -1; // blanks always last
+    if (nx !== null && ny !== null && !/_at$|last_update/.test(sortCol)) return (nx - ny) * sortDir;
+    return String(x).localeCompare(String(y)) * sortDir;
+  });
+  const head = cols.map((c) => `<th data-col="${esc(c)}" aria-sort="${c === sortCol ? (sortDir > 0 ? "ascending" : "descending") : "none"}">${esc(c)}${c === sortCol ? (sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
+  const body = ps.map((p) => `<tr>${cols.map((c) => `<td>${esc(cellText(p, c))}</td>`).join("")}</tr>`).join("");
+  return `<section class="card" id="table"><h2>Everyone's data</h2>
+    <p class="muted">One row per person (${ps.length} shown). Tap a column name to sort. <code>difference</code> = Person average − AI average.</p>
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn ghost" id="csvWide">Download wide CSV</button>
+      <button class="btn ghost" id="csvLong">Download long CSV</button>
+      <span class="muted small">Downloads match the table (${filterAll ? "everyone" : "finished only"}).</span>
+    </div>
+    <div class="tablewrap"><table id="people"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></section>`;
+}
+
+function checkSection() {
+  const fin = D.people.filter((p) => p.finished && p.diff !== null);
+  const diffs = fin.map((p) => p.diff);
+  const r = Stats.pairedT(diffs);
+  let inner;
+  if (r.n < 2) inner = `<p class="muted">Need at least 2 finished people.</p>`;
+  else {
+    const sk = Stats.skew(diffs), outs = Stats.outliers(diffs);
+    const pText = r.p < 0.0001 ? "less than 0.0001" : fmt(r.p, 4);
+    const verdict = r.p < 0.05
+      ? `Since p &lt; 0.05, there is convincing evidence that the label changes ratings on average: people rated “Person” pieces ${r.mean > 0 ? "higher" : "lower"} by about ${fmt(Math.abs(r.mean))} points.`
+      : `Since p ≥ 0.05, there is not convincing evidence that the label changes ratings on average.`;
+    inner = `
+      <p>Each finished person has a <strong>difference</strong> = (average of their “Person”-labeled ratings) − (average of their “AI”-labeled ratings).
+      This is a <strong>paired t-test</strong> on those differences. H<sub>0</sub>: μ<sub>diff</sub> = 0. H<sub>a</sub>: μ<sub>diff</sub> ≠ 0.</p>
+      <dl class="stats" id="ttest">
+        <dt>n (people)</dt><dd data-k="n">${r.n}</dd>
+        <dt>mean difference (x̄<sub>diff</sub>)</dt><dd data-k="mean">${fmt(r.mean, 4)}</dd>
+        <dt>SD of the differences (s<sub>diff</sub>)</dt><dd data-k="sd">${fmt(r.sd, 4)}</dd>
+        <dt>standard error (s / √n)</dt><dd data-k="se">${fmt(r.se, 4)}</dd>
+        <dt>t = x̄ / SE</dt><dd data-k="t">${fmt(r.t, 4)}</dd>
+        <dt>df = n − 1</dt><dd data-k="df">${r.df}</dd>
+        <dt>two-sided p-value</dt><dd data-k="p">${pText}</dd>
+        <dt>t* for 95%</dt><dd data-k="tstar">${fmt(r.tstar, 4)}</dd>
+        <dt>95% confidence interval</dt><dd data-k="ci">${fmt(r.lo, 4)} to ${fmt(r.hi, 4)}</dd>
+      </dl>
+      <p>${verdict}</p>
+      <h3>Conditions</h3>
+      <ul class="cond">
+        <li><strong>Random:</strong> the label each person saw on each piece was assigned at random (coin flip within each pair). ✔︎ Note: the people themselves weren't a random sample, so results only describe people like the ones who took it.</li>
+        <li><strong>Normal / large sample:</strong> n = ${r.n}. ${r.n >= 30 ? "That's 30 or more, so the Central Limit Theorem says the sampling distribution of x̄ is about normal. ✔︎" : "That's under 30, so look at the dot plot of differences: it should have no strong skew and no outliers."}
+          The differences have skewness ${fmt(sk)} (${Math.abs(sk) < 1 ? "not strongly skewed" : "fairly skewed"}) and ${outs.length} outlier${outs.length === 1 ? "" : "s"} by the 1.5 × IQR rule${outs.length ? " (" + outs.map((o) => fmt(o)).join(", ") + ")" : ""}.</li>
+        <li><strong>Independent:</strong> each person counts once and their answers don't depend on anyone else's. The survey blocks retakes on the same device (but not on a different device). n = ${r.n} is less than 10% of all the people who could have taken it. ✔︎</li>
+      </ul>
+      <p class="muted small">The p-value comes from the real t-distribution with ${r.df} degrees of freedom (using the regularized incomplete beta function), not a normal approximation. This always uses finished people only.</p>`;
+  }
+  return `<section class="card"><details class="check" id="check"><summary>Check your work: paired t-test</summary>
+    <p class="muted" style="margin-top:8px">Try the test yourself first, then open this to compare.</p>${inner}</details></section>`;
+}
+
+function renderDash() {
+  const open = document.getElementById("check") && document.getElementById("check").open;
+  root.innerHTML = `
+    ${D.source === "demo" ? `<div class="banner"><strong>Demo data:</strong> these responses are made up so you can preview the dashboard.</div>` : ""}
+    <div class="top">
+      <div><h1>Survey dashboard</h1>
+        <div class="muted small">${D.source === "demo" ? "Demo data" : "Live data from your Google Sheet"} · last loaded <span id="loaded">${esc(D.loadedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }))}</span></div>
+        <div class="error small" id="loadErr"></div></div>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Who to include">
+          <button id="fFin" aria-pressed="${!filterAll}">Finished only</button><button id="fAll" aria-pressed="${filterAll}">Everyone</button>
+        </div>
+        <button class="btn" id="refresh">Refresh</button>
+        <button class="btn ghost" id="forget">${D.source === "demo" ? "Exit demo" : "Forget password"}</button>
+      </div>
+    </div>
+    ${countsSection()}${quitSection()}${graphsSection()}${tableSection()}${checkSection()}`;
+  if (open) document.getElementById("check").open = true;
+  document.getElementById("refresh").onclick = refresh;
+  document.getElementById("forget").onclick = forgetKey;
+  document.getElementById("fFin").onclick = () => { filterAll = false; renderDash(); };
+  document.getElementById("fAll").onclick = () => { filterAll = true; renderDash(); };
+  document.querySelectorAll("#people th").forEach((th) => {
+    th.onclick = () => { const c = th.dataset.col; if (c === sortCol) sortDir = -sortDir; else { sortCol = c; sortDir = 1; } renderDash(); };
+  });
+  document.getElementById("csvWide").onclick = () => download("survey-wide.csv", wideCSV());
+  document.getElementById("csvLong").onclick = () => download("survey-long.csv", longCSV());
+}
+
+/* ===================== CSV ===================== */
+function csvCell(v) {
+  if (v === null || v === undefined) return "";
+  let s = String(v);
+  // Stop spreadsheet apps from running a cell as a formula.
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function csv(rows) { return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n"; }
+function wideCSV() {
+  const h = D.headers;
+  return csv([h].concat(shown().map((p) => h.map((c) => p.raw[c]))));
+}
+function longCSV() {
+  const rows = [LONG_HEADERS];
+  shown().forEach((p) => ITEMS.forEach((it) => {
+    const g = (f) => p.raw[it.key + "_" + f];
+    rows.push([p.id, p.group, it.key, it.type, g("label") || labelFor(it, p.group), g("rating"), g("first_rating"), g("changes"), g("secs"), g("visits"), g("position")]);
+  }));
+  return csv(rows);
+}
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ===================== tooltips ===================== */
+function showTip(el, x, y) {
+  tip.textContent = el.getAttribute("data-tip");
+  tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(6, Math.min(window.innerWidth - w - 6, x + 12)) + "px";
+  tip.style.top = Math.max(6, y - h - 12) + "px";
+}
+document.addEventListener("pointermove", (e) => {
+  const el = e.target.closest && e.target.closest("[data-tip]");
+  if (el) showTip(el, e.clientX, e.clientY); else tip.style.display = "none";
+});
+document.addEventListener("pointerdown", (e) => {
+  const el = e.target.closest && e.target.closest("[data-tip]");
+  if (el) showTip(el, e.clientX, e.clientY); else tip.style.display = "none";
+});
+window.addEventListener("scroll", () => { tip.style.display = "none"; }, { passive: true });
+
+/* ===================== boot ===================== */
+(async function boot() {
+  const key = load(KEY_STORE);
+  if (key && LIVE_OK) {
+    root.innerHTML = `<div class="card key-card"><p class="muted">Loading…</p></div>`;
+    try { await loadLive(key); return renderDash(); }
+    catch (e) { if (e.badKey) drop(KEY_STORE); return renderKey(e.message); }
+  }
+  renderKey("");
+})();
+</script>
+</body>
+</html>
