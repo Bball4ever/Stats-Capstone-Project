@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Rating Survey</title>
+<style>
+  :root {
+    --bg: #f5f3ee;
+    --card: #ffffff;
+    --ink: #1f1f22;
+    --muted: #6d6b66;
+    --line: #e3e0d8;
+    --accent: #2f5d50;
+    --accent-ink: #ffffff;
+    --badge: #eeebe4;
+    --warn: #a33a2a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 28px 16px 56px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px 24px; }
+  h1 { font-size: 1.75rem; margin: 0 0 10px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.35rem; margin: 0 0 10px; }
+  p { margin: 0 0 14px; }
+  ul { margin: 0 0 18px; padding-left: 20px; }
+  li { margin-bottom: 4px; }
+  .muted { color: var(--muted); font-size: 0.92rem; }
+  .progress { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 14px; }
+  .progress > div { height: 100%; background: var(--accent); transition: width 0.25s ease; }
+  .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .badge {
+    display: inline-block; font-size: 0.85rem; font-weight: 600; letter-spacing: 0.01em;
+    padding: 5px 12px; border-radius: 99px; background: var(--badge); color: #3b3a37; margin-bottom: 16px;
+  }
+  .piece {
+    font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; line-height: 1.6;
+    white-space: pre-line; margin: 0 0 26px;
+  }
+  .q { font-weight: 600; margin-bottom: 10px; }
+  .scale { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; }
+  .scale button {
+    padding: 12px 0; font-size: 1rem; font-weight: 600; border: 1px solid var(--line);
+    background: #fff; color: var(--ink); border-radius: 10px; cursor: pointer;
+  }
+  .scale button:hover { border-color: var(--accent); }
+  .scale button.sel { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.85rem; margin-top: 8px; }
+  .nav { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 28px; }
+  .btn {
+    padding: 12px 22px; border-radius: 10px; border: 1px solid var(--accent);
+    background: var(--accent); color: var(--accent-ink); font-size: 1rem; font-weight: 600; cursor: pointer;
+  }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  .btn.small { padding: 6px 14px; font-size: 0.9rem; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .spacer { visibility: hidden; }
+  .opts { margin-bottom: 22px; }
+  .opts label {
+    display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid var(--line);
+    border-radius: 10px; margin-bottom: 8px; cursor: pointer;
+  }
+  .opts label.sel { border-color: var(--accent); background: #f1f6f4; }
+  .opts input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+  .review-item { border-top: 1px solid var(--line); padding: 14px 0; display: flex; gap: 14px; justify-content: space-between; align-items: center; }
+  .review-item:last-of-type { border-bottom: 1px solid var(--line); }
+  .review-text { min-width: 0; }
+  .review-head { font-weight: 600; font-size: 0.95rem; }
+  .review-preview { color: var(--muted); font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .review-rating { font-size: 0.95rem; }
+  .banner { background: #fff5d9; border: 1px solid #ecd58f; padding: 10px 14px; border-radius: 10px; font-size: 0.9rem; margin-bottom: 14px; }
+  .error { color: var(--warn); margin-top: 14px; }
+  @media (max-width: 520px) {
+    .card { padding: 22px 16px; }
+    .scale { grid-template-columns: repeat(5, 1fr); }
+    .piece { font-size: 1.12rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="banner"></div>
+  <main class="card" id="app"></main>
+</div>
+
+<script>
+/* ===================== SETTINGS ===================== */
+// Paste your Google Apps Script web app URL between the quotes.
+// It should start with https://script.google.com/ and end with /exec
+// While this still says PASTE..., the survey runs in demo mode and saves nothing.
+const SCRIPT_URL = "PASTE_YOUR_SCRIPT_URL_HERE";
+/* ==================================================== */
+
+const DEMO = !/^https:\/\//.test(SCRIPT_URL);
+const STORE_KEY = "qrs_state_v1";
+const DONE_KEY = "qrs_done_v1";
+
+// labelA = the label Group A sees. Group B sees the opposite.
+const ITEMS = [
+  { key: "joke_brother", type: "Joke", labelA: "AI",
+    text: "My little brother calls himself a chef because he's never burned cereal. Technically, he's undefeated." },
+  { key: "story_lighthouse", type: "Short story", labelA: "Person",
+    text: "Every night, the old lighthouse keeper left the light on, even after the ships stopped coming. The town called him stubborn. Then, one foggy October night, a lost fishing boat followed the beam home. The next morning, there was a basket of fresh fish on his doorstep, and no note." },
+  { key: "poem_rain", type: "Poem", labelA: "AI",
+    text: "The morning rain taps on the glass,\na patient drum as minutes pass.\nMy coffee cools. I let it sit.\nI'm in no hurry. Neither is it." },
+  { key: "review_umbrella", type: "Product review", labelA: "Person",
+    text: "★★★★☆ Umbrella. Works great, keeps me dry, folds up small. Only lost a star because it has never once been with me when it actually rained. That's probably my fault, but I'm blaming the umbrella." },
+  { key: "joke_plant", type: "Joke", labelA: "Person",
+    text: "I told my houseplant I'd water it tomorrow. It didn't make it, but it died believing in me." },
+  { key: "story_oak", type: "Short story", labelA: "AI",
+    text: "Grandpa always told Maya the oak in the backyard was older than the house. When a storm knocked it down last spring, she counted the rings on the stump. Forty-one. Grandpa had moved in forty-one years ago. That afternoon, the two of them planted an acorn by the porch." },
+  { key: "poem_dog", type: "Poem", labelA: "Person",
+    text: "My dog sits waiting by the door,\nthe way he's sat each day before.\nHe doesn't own a single clock,\nyet knows my footsteps down the block." },
+  { key: "review_alarm", type: "Product review", labelA: "AI",
+    text: "★★★★☆ Alarm clock. Loud, reliable, impossible to ignore. Exactly what I paid for. Still taking off a star, because every single morning it ruins my day a little, and somebody has to hold it accountable." }
+];
+
+const AI_USE_OPTIONS = ["Never", "A few times a month or less", "About once a week", "A few times a week", "Every day"];
+const AGE_OPTIONS = ["Under 18", "18 to 24", "25 to 34", "35 to 49", "50 to 64", "65 or older", "Prefer not to say"];
+
+const app = document.getElementById("app");
+const banner = document.getElementById("banner");
+
+/* ---------- storage (wrapped so private browsing can't crash it) ---------- */
+function load(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+function forget(key) { try { localStorage.removeItem(key); } catch (e) {} }
+function persist() { if (S) store(STORE_KEY, S); }
+
+/* ---------- helpers ---------- */
+const now = () => Date.now();
+const round1 = (n) => Math.round(n * 10) / 10;
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function labelFor(item, group) {
+  const g = group || (S && S.group);
+  if (g === "A") return item.labelA;
+  return item.labelA === "AI" ? "Person" : "AI";
+}
+function badgeText(label) { return label === "AI" ? "Written by AI" : "Written by a person"; }
+function curItem() { return ITEMS[S.order[S.pos]]; }
+function makeId() { return "p_" + Math.random().toString(36).slice(2, 9) + now().toString(36); }
+
+/* ---------- state ---------- */
+let S = null;      // everything about this person's run
+let timer = null;  // timer for the screen they're on right now
+
+function newState(id, group, pair) {
+  const order = shuffle(ITEMS.map((_, i) => i));
+  const items = {};
+  order.forEach((itemIndex, pos) => {
+    items[ITEMS[itemIndex].key] = { rating: null, first: null, changes: 0, secs: 0, visits: 0, position: pos + 1 };
+  });
+  return {
+    id, group, pair, order, items,
+    screen: "start", pos: 0, fromReview: false, status: "in progress",
+    ai_use: "", age_range: "", aboutVisits: 0, reviewVisits: 0,
+    furthest: 0, backCount: 0, backSecs: 0, reviewSecs: 0, reviewEdits: 0,
+    activeSecs: 0, seq: 0
+  };
+}
+
+/* ---------- timing (pauses while the tab is hidden) ---------- */
+function startTimer(revisit) { timer = { since: document.hidden ? null : now(), accum: 0, revisit: !!revisit }; }
+function pauseTimer() { if (timer && timer.since !== null) { timer.accum += now() - timer.since; timer.since = null; } }
+function resumeTimer() { if (timer && timer.since === null) timer.since = now(); }
+function liveSecs() { return timer ? (timer.accum + (timer.since !== null ? now() - timer.since : 0)) / 1000 : 0; }
+
+// Adds the time on the current screen into the totals and stops the timer.
+function closeScreen() {
+  if (!timer || !S) { timer = null; return; }
+  const secs = liveSecs();
+  const revisit = timer.revisit;
+  timer = null;
+  S.activeSecs += secs;
+  if (S.screen === "item") {
+    S.items[curItem().key].secs += secs;
+    if (revisit) S.backSecs += secs;
+  } else if (S.screen === "about") {
+    if (revisit) S.backSecs += secs;
+  } else if (S.screen === "review") {
+    S.reviewSecs += secs;
+  }
+}
+
+// Moves to a new screen. opts.back = this move counts as going back.
+function go(screen, pos, opts) {
+  opts = opts || {};
+  closeScreen();
+  if (opts.back) S.backCount++;
+  S.screen = screen;
+  if (typeof pos === "number") S.pos = pos;
+  if (screen === "item") {
+    const d = S.items[curItem().key];
+    d.visits++;
+    startTimer(d.visits > 1);
+    S.furthest = Math.max(S.furthest, S.pos + 1);
+  } else if (screen === "about") {
+    S.aboutVisits++;
+    startTimer(S.aboutVisits > 1);
+    S.furthest = Math.max(S.furthest, 9);
+  } else if (screen === "review") {
+    S.reviewVisits++;
+    startTimer(false);
+    S.furthest = Math.max(S.furthest, 10);
+  }
+  persist();
+  render();
+  window.scrollTo(0, 0);
+  send(false);
+}
+
+/* ---------- what gets saved to the Sheet ---------- */
+function stepName(step) {
+  if (step >= 1 && step <= 8) return "piece " + step + " of 8";
+  if (step === 9) return "about you page";
+  if (step === 10) return "review page";
+  return "start page";
+}
+function screenName() {
+  if (S.status === "finished") return "submitted";
+  if (S.screen === "item") return "piece " + (S.pos + 1) + " of 8 (" + curItem().key + ")";
+  if (S.screen === "about") return "about you page";
+  if (S.screen === "review" || S.screen === "sending") return "review page";
+  return "start page";
+}
+function fields() {
+  // Include time on the screen they're on right now (matters for people who quit).
+  const live = liveSecs();
+  const revisit = timer ? timer.revisit : false;
+  const curKey = S.screen === "item" ? curItem().key : null;
+  const f = {
+    status: S.status,
+    total_secs: round1(S.activeSecs + live),
+    furthest_reached: S.status === "finished" ? "submitted" : stepName(S.furthest),
+    last_screen: screenName(),
+    item_order: S.order.map((i) => ITEMS[i].key).join(" > "),
+    back_count: S.backCount,
+    back_secs: round1(S.backSecs + (revisit && (S.screen === "item" || S.screen === "about") ? live : 0)),
+    review_secs: round1(S.reviewSecs + (S.screen === "review" ? live : 0)),
+    review_edits: S.reviewEdits,
+    ai_use: S.ai_use,
+    age_range: S.age_range
+  };
+  ITEMS.forEach((it) => {
+    const d = S.items[it.key];
+    const p = it.key + "_";
+    f[p + "label"] = labelFor(it);
+    f[p + "rating"] = d.rating === null ? "" : d.rating;
+    f[p + "first_rating"] = d.first === null ? "" : d.first;
+    f[p + "changes"] = d.changes;
+    f[p + "secs"] = round1(d.secs + (it.key === curKey ? live : 0));
+    f[p + "visits"] = d.visits;
+    f[p + "position"] = d.position;
+  });
+  return f;
+}
+
+/* ---------- sending ---------- */
+function payload() {
+  S.seq++;
+  persist();
+  return JSON.stringify({ id: S.id, seq: S.seq, fields: fields() });
+}
+
+// Progress saves: fire and forget, so the survey never waits on them.
+function send(beacon) {
+  if (!S || !S.id || S.status === "finished" || S.screen === "start") return;
+  const body = payload();
+  if (DEMO) { console.log("[demo] would save:", JSON.parse(body)); return; }
+  try {
+    if (beacon && navigator.sendBeacon) {
+      navigator.sendBeacon(SCRIPT_URL, new Blob([body], { type: "text/plain;charset=utf-8" }));
+    } else {
+      fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", keepalive: true, body }).catch(() => {});
+    }
+  } catch (e) {}
+}
+
+// Final save: waits so we can tell the person if it didn't go through.
+async function sendFinal() {
+  const body = payload();
+  if (DEMO) { console.log("[demo] would save (final):", JSON.parse(body)); return true; }
+  try {
+    const r = await fetch(SCRIPT_URL, { method: "POST", body });
+    const j = await r.json();
+    return !!j.ok;
+  } catch (e) {
+    // If the answer couldn't be read, send it once more the simple way.
+    // The script ignores duplicates, so this can't double count.
+    try { await fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", body }); return true; }
+    catch (e2) { return false; }
+  }
+}
+
+/* ---------- actions ---------- */
+async function startSurvey() {
+  const btn = document.getElementById("startBtn");
+  const err = document.getElementById("err");
+  btn.disabled = true;
+  btn.textContent = "Loading";
+  err.textContent = "";
+  const id = makeId();
+  try {
+    let group, pair;
+    if (DEMO) {
+      group = Math.random() < 0.5 ? "A" : "B";
+      pair = 0;
+    } else {
+      const r = await fetch(SCRIPT_URL + "?action=assign&id=" + encodeURIComponent(id));
+      const j = await r.json();
+      if (!j.ok || (j.group !== "A" && j.group !== "B")) throw new Error(j.error || "bad answer");
+      group = j.group;
+      pair = j.pair;
+    }
+    S = newState(id, group, pair);
+    go("item", 0);
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "Start";
+    err.textContent = "Couldn't connect. Check your internet and try again.";
+  }
+}
+
+function rate(n) {
+  const d = S.items[curItem().key];
+  if (d.rating === null) d.first = n;
+  else if (d.rating !== n) d.changes++;
+  d.rating = n;
+  persist();
+  render();
+}
+
+function nextFromItem() { if (S.pos < 7) go("item", S.pos + 1); else go("about"); }
+function backFromItem() { if (S.pos > 0) go("item", S.pos - 1, { back: true }); }
+function backToReview() { S.fromReview = false; go("review"); }
+function editItem(pos) { S.fromReview = true; S.reviewEdits++; go("item", pos, { back: true }); }
+function editAbout() { S.fromReview = true; S.reviewEdits++; go("about", null, { back: true }); }
+
+function pickAbout(field, value) {
+  S[field] = value;
+  persist();
+  render();
+}
+
+async function submit() {
+  closeScreen();
+  S.status = "finished";
+  S.screen = "sending";
+  persist();
+  render();
+  const ok = await sendFinal();
+  if (ok) {
+    store(DONE_KEY, true);
+    forget(STORE_KEY);
+    S.screen = "done";
+    render();
+  } else {
+    S.status = "in progress";
+    S.screen = "review";
+    startTimer(false);
+    persist();
+    render();
+    document.getElementById("err").textContent = "Your answers didn't send. Check your internet and tap Submit again.";
+  }
+}
+
+/* ---------- screens ---------- */
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function render() {
+  banner.innerHTML = DEMO ? '<div class="banner"><strong>Demo mode:</strong> the script link isn\'t set up yet, so nothing is being saved.</div>' : "";
+  if (!S || S.screen === "start") return renderStart();
+  if (S.screen === "item") return renderItem();
+  if (S.screen === "about") return renderAbout();
+  if (S.screen === "review") return renderReview();
+  if (S.screen === "sending") return renderSending();
+  if (S.screen === "done") return renderDone();
+}
+
+function renderStart() {
+  app.innerHTML = `
+    <h1>Quick Rating Survey</h1>
+    <p>You'll read 8 short pieces of writing (jokes, tiny stories, poems, and product reviews) and rate how much you like each one.</p>
+    <ul>
+      <li>Takes about 3 minutes</li>
+      <li>Completely anonymous</li>
+      <li>You can go back and change your answers before you submit</li>
+    </ul>
+    <p class="muted">This survey is for a statistics class project. Thanks for helping out!</p>
+    <div class="nav"><span></span><button class="btn" id="startBtn">Start</button></div>
+    <p class="error" id="err"></p>`;
+  document.getElementById("startBtn").onclick = startSurvey;
+}
+
+function renderItem() {
+  const it = curItem();
+  const d = S.items[it.key];
+  const step = S.pos + 1;
+  const scale = Array.from({ length: 10 }, (_, i) => i + 1)
+    .map((n) => `<button data-r="${n}" class="${d.rating === n ? "sel" : ""}" aria-pressed="${d.rating === n}">${n}</button>`)
+    .join("");
+  let nav;
+  if (S.fromReview) {
+    nav = `<span></span><button class="btn" id="toReview">Back to review</button>`;
+  } else {
+    nav = `<button class="btn ghost ${S.pos === 0 ? "spacer" : ""}" id="back">Back</button>
+           <button class="btn" id="next" ${d.rating === null ? "disabled" : ""}>Next</button>`;
+  }
+  app.innerHTML = `
+    <div class="progress"><div style="width:${(step / 10) * 100}%"></div></div>
+    <div class="meta"><span>${step} of 8</span><span>${esc(it.type)}</span></div>
+    <span class="badge">${badgeText(labelFor(it))}</span>
+    <p class="piece">${esc(it.text)}</p>
+    <p class="q">How much do you like this?</p>
+    <div class="scale">${scale}</div>
+    <div class="ends"><span>1 = not for me</span><span>10 = loved it</span></div>
+    <div class="nav">${nav}</div>`;
+  app.querySelectorAll(".scale button").forEach((b) => { b.onclick = () => rate(Number(b.dataset.r)); });
+  if (S.fromReview) {
+    document.getElementById("toReview").onclick = backToReview;
+  } else {
+    document.getElementById("next").onclick = nextFromItem;
+    document.getElementById("back").onclick = backFromItem;
+  }
+}
+
+function optionList(name, options, current) {
+  return options.map((o) => `
+    <label class="${current === o ? "sel" : ""}">
+      <input type="radio" name="${name}" value="${esc(o)}" ${current === o ? "checked" : ""}> ${esc(o)}
+    </label>`).join("");
+}
+
+function renderAbout() {
+  const ready = S.ai_use && S.age_range;
+  const nav = S.fromReview
+    ? `<span></span><button class="btn" id="toReview" ${ready ? "" : "disabled"}>Back to review</button>`
+    : `<button class="btn ghost" id="back">Back</button><button class="btn" id="next" ${ready ? "" : "disabled"}>Next</button>`;
+  app.innerHTML = `
+    <div class="progress"><div style="width:90%"></div></div>
+    <h2>Two quick questions</h2>
+    <p class="q">How often do you use AI tools like ChatGPT or Claude?</p>
+    <div class="opts">${optionList("ai_use", AI_USE_OPTIONS, S.ai_use)}</div>
+    <p class="q">How old are you?</p>
+    <div class="opts">${optionList("age_range", AGE_OPTIONS, S.age_range)}</div>
+    <div class="nav">${nav}</div>`;
+  app.querySelectorAll('input[name="ai_use"]').forEach((i) => { i.onchange = () => pickAbout("ai_use", i.value); });
+  app.querySelectorAll('input[name="age_range"]').forEach((i) => { i.onchange = () => pickAbout("age_range", i.value); });
+  if (S.fromReview) {
+    document.getElementById("toReview").onclick = backToReview;
+  } else {
+    document.getElementById("back").onclick = () => go("item", 7, { back: true });
+    document.getElementById("next").onclick = () => go("review");
+  }
+}
+
+function renderReview() {
+  const rows = S.order.map((itemIndex, pos) => {
+    const it = ITEMS[itemIndex];
+    const d = S.items[it.key];
+    return `
+      <div class="review-item">
+        <div class="review-text">
+          <div class="review-head">${pos + 1}. ${esc(it.type)} · ${badgeText(labelFor(it))}</div>
+          <div class="review-preview">${esc(it.text.replace(/\n/g, " "))}</div>
+          <div class="review-rating">Your rating: <strong>${d.rating}</strong></div>
+        </div>
+        <button class="btn ghost small" data-edit="${pos}">Edit</button>
+      </div>`;
+  }).join("");
+  app.innerHTML = `
+    <div class="progress"><div style="width:100%"></div></div>
+    <h2>Check your answers</h2>
+    <p class="muted">Tap Edit to change anything before you submit.</p>
+    ${rows}
+    <div class="review-item">
+      <div class="review-text">
+        <div class="review-head">About you</div>
+        <div class="review-rating">AI use: <strong>${esc(S.ai_use)}</strong></div>
+        <div class="review-rating">Age: <strong>${esc(S.age_range)}</strong></div>
+      </div>
+      <button class="btn ghost small" id="editAbout">Edit</button>
+    </div>
+    <div class="nav"><span></span><button class="btn" id="submit">Submit</button></div>
+    <p class="error" id="err"></p>`;
+  app.querySelectorAll("[data-edit]").forEach((b) => { b.onclick = () => editItem(Number(b.dataset.edit)); });
+  document.getElementById("editAbout").onclick = editAbout;
+  document.getElementById("submit").onclick = submit;
+}
+
+function renderSending() {
+  app.innerHTML = `<h2>Sending your answers</h2><p class="muted">One second.</p>`;
+}
+
+function renderDone() {
+  app.innerHTML = `
+    <h2>Thanks, you're done!</h2>
+    <p>Here's what this survey was actually testing: whether a label changes how people rate writing.</p>
+    <p>The "Written by AI" and "Written by a person" labels were assigned at random, and half of the people who take this survey see every label flipped. In reality, all 8 pieces were written by AI.</p>
+    <p><strong>Please don't tell anyone who hasn't taken it yet.</strong> It would mess up the results.</p>`;
+}
+
+function renderAlreadyDone() {
+  banner.innerHTML = "";
+  app.innerHTML = `
+    <h2>You've already taken this survey</h2>
+    <p>Thanks for helping out! Each person only takes it once.</p>`;
+}
+
+/* ---------- tab hidden / closed ---------- */
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    pauseTimer();
+    persist();
+    send(true); // saves progress, so we can see where people quit
+  } else {
+    resumeTimer();
+  }
+});
+
+/* ---------- boot ---------- */
+(function boot() {
+  const params = new URLSearchParams(location.search);
+  if (params.has("reset")) {
+    forget(STORE_KEY);
+    forget(DONE_KEY);
+    history.replaceState(null, "", location.pathname);
+  }
+  if (load(DONE_KEY)) return renderAlreadyDone();
+  S = load(STORE_KEY);
+  if (S && S.id && S.screen !== "start" && S.screen !== "done") {
+    // Picking up where they left off (same group, same order).
+    if (S.screen === "sending") { S.screen = "review"; S.status = "in progress"; }
+    if (S.screen === "item") startTimer(S.items[curItem().key].visits > 1);
+    else if (S.screen === "about") startTimer(S.aboutVisits > 1);
+    else startTimer(false);
+    persist();
+    render();
+  } else {
+    S = null;
+    render();
+  }
+})();
+</script>
+</body>
+</html>
