@@ -16,7 +16,7 @@ What changed and why: [CHANGELOG.md](CHANGELOG.md).
 |---|---|
 | `index.html` | The survey itself. GitHub Pages hosts this. |
 | `dashboard/index.html` | The dashboard. It's at your survey link + `dashboard/`. |
-| `dashboard/forms-data.js` | Turns the Sheet's rows into one row per person. The dashboard uses it. |
+| `dashboard/forms-data.js` | Turns the Sheet's rows (pasted or a CSV file) into one row per person. The dashboard uses it. |
 | `README.md` | This guide. |
 | `CHANGELOG.md` | What changed in each version. |
 | `versions/v1/` | The original v1 files, untouched. |
@@ -31,7 +31,7 @@ There's no Google Apps Script anymore. Instead:
 1. Your Google Form has one question, `data`.
 2. When the survey saves, it fills in that form behind the scenes. Everything about the person goes into that one answer as packed-up text (JSON).
 3. The form puts each save into your Google Sheet as a new row. One person makes about 4 rows: a save when they start, about once a minute while they go, one when they leave the tab, and one when they submit.
-4. The dashboard reads the Sheet and keeps the newest save for each person, so you get one row per person with all the columns below.
+4. You copy the Sheet and paste it into the dashboard. It keeps the newest save for each person, so you get one row per person with all the columns below.
 
 The Sheet itself is hard to read because of the packed-up text. Use the dashboard, or its **wide CSV** download for a normal, readable spreadsheet.
 
@@ -72,9 +72,10 @@ Both come from the form's **⋮ > Get pre-filled link**, which looks like `https
 2. On one run, try the Back button and the Edit buttons. On another, **quit halfway** (just close the tab).
 3. Open the Google Sheet linked to your form. New rows should show up (several per run) with a long `{"v":2,"id":...}` text in the `data` column.
 4. Open the dashboard and load your answers:
-   - In the Sheet, click **File > Download > Comma-separated values (.csv)**.
-   - On the dashboard, click **Open CSV** and pick the file you just downloaded (it's in your **Downloads** folder).
+   - In the Sheet, click any cell, then press **Ctrl+A** (select all) and **Ctrl+C** (copy).
+   - On the dashboard, click in the big box, press **Ctrl+V** (paste), and click **Show my answers**.
    - Check: 4 people started, 3 finished. Tap **Everyone** to see the one who quit and where they stopped.
+   - (If downloading works for you, **File > Download > Comma-separated values (.csv)** and **Open a CSV file** does the same thing.)
 5. When everything looks right, **delete the test rows** in the Sheet: click the row numbers on the left (click the first, Shift+click the last), right-click, **Delete rows**. Keep row 1 (the header). Also, in the form's **Responses** tab, click **⋮ > Delete all responses** so the form's own summary starts fresh.
 6. Send the regular survey link out.
 
@@ -83,7 +84,7 @@ Both come from the form's **⋮ > Get pre-filled link**, which looks like `https
 - **Never share the `?reset` link.** It lets people take the survey again.
 - **Keep the form accepting responses** (the **Accepting responses** switch in the form's Responses tab). If it's off, saves silently stop arriving.
 - **Don't share the Sheet or the form's edit link.** The survey link only lets people answer, not see answers.
-- To see new answers on the dashboard, download a fresh CSV from the Sheet and click **Open newer CSV**. The dashboard reads the file on your device and doesn't upload or keep it.
+- To see new answers on the dashboard, click **Load newer answers** and copy and paste from the Sheet again. The dashboard reads what you paste on your device and doesn't upload or keep it.
 
 ---
 
@@ -188,7 +189,7 @@ npm test
 ```
 
 It runs:
-- `tests/forms-data.test.js`: turning the Sheet's rows into one row per person (newest save wins, finished stays finished, junk rows skipped).
+- `tests/forms-data.test.js`: turning the Sheet's rows into one row per person (newest save wins, finished stays finished, junk rows skipped), from a CSV or from text pasted out of Sheets.
 - `tests/load.test.js`: 100 people at once, v1 vs v2 save counts, and every person rebuilt correctly from the CSV.
 - `tests/survey.test.js`: a headless browser clicks through the real survey (Back, Edit, reload, quit, submit, no internet, already-taken, `?reset`) and checks every tracked number. Saves go to a fake copy of the form, never the real one.
-- `tests/dashboard.test.js`: the dashboard with demo data and a Sheet CSV, both CSV downloads, the t-test against examples worked by hand, and screenshots.
+- `tests/dashboard.test.js`: the dashboard with demo data, pasted Sheet text and a Sheet CSV, both CSV downloads, the t-test against examples worked by hand, and screenshots.

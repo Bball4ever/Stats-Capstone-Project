@@ -112,3 +112,33 @@ test("reading the Sheet's CSV: finds the data column and skips junk rows", () =>
   assert.equal(FD.fromCSV("a,b\n1,2\n").saves, 0);
   assert.equal(FD.fromCSV("").rows.length, 0);
 });
+
+test("pasting straight from Google Sheets (Ctrl+A, Ctrl+C) works, however it was copied", () => {
+  const saves = [save({ seq: 1 }), save({ seq: 2, t: T + 60000, fields: { status: "finished", ai_use: "Never" } }), save({ id: "p_other99", group: "B" })];
+  const json = saves.map((sv) => JSON.stringify(sv));
+  const quoted = (x) => '"' + x.replace(/"/g, '""') + '"';
+  const check = (text, what) => {
+    const r = FD.fromText(text);
+    assert.equal(r.saves, 3, what + ": saves");
+    assert.equal(r.rows.length, 2, what + ": people");
+    const p = r.rows.find((x) => x.id === "p_abc123");
+    assert.equal(p.status, "finished", what);
+    assert.equal(p.ai_use, "Never", what);
+    assert.equal(r.ignored, 0, what + ": nothing skipped");
+  };
+  // Whole sheet with the header row, tabs between cells (how Sheets copies).
+  check("Timestamp\tdata\n" + json.map((j) => "12/16/2026 10:00:00\t" + j).join("\n") + "\n", "whole sheet, plain cells");
+  // Same, but Sheets wrapped each answer in quotes and doubled the quote marks inside.
+  check("Timestamp\tdata\r\n" + json.map((j) => "12/16/2026 10:00:00\t" + quoted(j)).join("\r\n"), "whole sheet, quoted cells");
+  // Just the data column, no header.
+  check(json.join("\n"), "data column only");
+  // Answers with empty-string values, like an unanswered question ("ai_use":"").
+  const blank = JSON.stringify(save({ id: "p_blank77", fields: { status: "in progress", ai_use: "", age_range: "" } }));
+  assert.equal(FD.fromText("Timestamp\tdata\n12/16/2026\t" + blank + "\n").rows[0].ai_use, "");
+  assert.equal(FD.fromText("Timestamp\tdata\n12/16/2026\t" + quoted(blank) + "\n").rows[0].ai_use, "");
+  // Something mangled the cells (all quotes doubled, cells run together): still found.
+  check(json.map((j) => "x " + j.replace(/"/g, '""') + " y").join(" "), "mangled copy");
+  // Junk only.
+  assert.equal(FD.fromText("hello\tworld\n").saves, 0);
+  assert.equal(FD.fromText("").saves, 0);
+});

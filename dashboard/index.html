@@ -66,6 +66,10 @@
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .error { color: var(--warn); }
+  textarea {
+    font: 0.85rem ui-monospace, Menlo, Consolas, monospace; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--card); color: var(--ink); width: 100%; resize: vertical;
+  }
   input[type=password], input[type=text] {
     font-size: 1rem; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px;
     background: var(--card); color: var(--ink); width: 100%; max-width: 340px; font-family: inherit;
@@ -403,16 +407,20 @@ function demoRows(seed) {
 
 /* ===================== loading ===================== */
 // Reads the CSV you downloaded from your Google Sheet (File > Download > Comma-separated values).
-async function loadFile(file) {
-  if (!file) return;
-  const text = await file.text();
-  const r = FormsData.fromCSV(text);
-  if (r.error) throw new Error(r.error);
-  if (!r.saves) throw new Error("That file doesn't have any survey answers in it. Make sure it's the CSV from the Sheet linked to your form.");
+// Works for both: text pasted from the Sheet, or the Sheet's CSV download.
+function loadText(text, name) {
+  const r = FormsData.fromText(text);
+  if (!r.saves) throw new Error(name === "pasted answers"
+    ? "Couldn't find any survey answers in what you pasted. In the Sheet, click any cell, press Ctrl+A, then Ctrl+C, and paste again."
+    : "That file doesn't have any survey answers in it. Make sure it's from the Sheet linked to your form.");
   setData("file", HEADERS, r.rows, Date.now());
-  D.fileName = file.name;
+  D.fileName = name;
   D.saves = r.saves;
   D.ignored = r.ignored;
+}
+async function loadFile(file) {
+  if (!file) return;
+  loadText(await file.text(), file.name);
 }
 
 function loadDemo() {
@@ -443,17 +451,26 @@ function renderStart(msg) {
       <p>To see your answers:</p>
       <ol class="muted" style="padding-left:20px;margin:0 0 14px">
         <li>Open the Google Sheet linked to your survey form.</li>
-        <li>Click <strong>File &gt; Download &gt; Comma-separated values (.csv)</strong>.</li>
-        <li>Click <strong>Open CSV</strong> below and pick the file you just downloaded.</li>
+        <li>Click any cell, then press <strong>Ctrl+A</strong> (select all) and <strong>Ctrl+C</strong> (copy).</li>
+        <li>Click in the box below and press <strong>Ctrl+V</strong> (paste), then <strong>Show my answers</strong>.</li>
       </ol>
-      <div class="row">${filePicker("file", "Open CSV")}</div>
+      <textarea id="paste" rows="5" placeholder="Paste here (Ctrl+V)" aria-label="Paste your answers from the Google Sheet"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="loadPaste" type="button">Show my answers</button>
+        <span class="muted small">or</span> ${filePicker("file", "Open a CSV file", "ghost")}
+      </div>
       <p class="error" id="fileErr" style="margin-top:10px">${esc(msg || "")}</p>
-      <p class="muted small">The file is read right here on this device. This page never uploads it anywhere and doesn't keep a copy.</p>
+      <p class="muted small">Your answers are read right here on this device. This page never uploads them anywhere and doesn't keep a copy.</p>
       <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
       <p class="muted">Just want to look around? Demo data is made up, but it looks like real responses.</p>
       <button class="btn ghost" id="demo" type="button">Use demo data</button>
     </div>`;
   wireFilePicker("file", "fileErr");
+  document.getElementById("loadPaste").onclick = () => {
+    const box = document.getElementById("paste");
+    try { loadText(box.value, "pasted answers"); box.value = ""; renderDash(); }
+    catch (e) { document.getElementById("fileErr").textContent = e.message; }
+  };
   document.getElementById("demo").onclick = () => { loadDemo(); renderDash(); };
 }
 
@@ -801,13 +818,13 @@ function renderDash() {
         <div class="seg" role="group" aria-label="Who to include">
           <button id="fFin" aria-pressed="${!filterAll}">Finished only</button><button id="fAll" aria-pressed="${filterAll}">Everyone</button>
         </div>
-        ${filePicker("newFile", D.source === "demo" ? "Open CSV" : "Open newer CSV")}
+        <button class="btn" id="more">${D.source === "demo" ? "Load my answers" : "Load newer answers"}</button>
         <button class="btn ghost" id="close">${D.source === "demo" ? "Exit demo" : "Close"}</button>
       </div>
     </div>
     ${countsSection()}${quitSection()}${graphsSection()}${tableSection()}${checkSection()}`;
   if (open) document.getElementById("check").open = true;
-  wireFilePicker("newFile", "loadErr");
+  document.getElementById("more").onclick = closeData;
   document.getElementById("close").onclick = closeData;
   document.getElementById("fFin").onclick = () => { filterAll = false; renderDash(); };
   document.getElementById("fAll").onclick = () => { filterAll = true; renderDash(); };

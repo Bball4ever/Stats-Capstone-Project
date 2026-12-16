@@ -1,4 +1,5 @@
 // Turns the Google Sheet that your Google Form fills up into one row per person.
+// It reads either the Sheet's CSV download or text copied and pasted out of the Sheet.
 //
 // How saving works: every time the survey saves, it submits your Google Form once,
 // with everything packed into the form's one "data" answer as JSON text. So the Sheet
@@ -31,26 +32,52 @@
   const NOT_FROM_PAGE = ["id", "group", "pair", "started_at", "last_update", "finished_at", "seq"];
   const PAGE_FIELDS = HEADERS.filter((h) => NOT_FROM_PAGE.indexOf(h) === -1);
 
-  /** Reads CSV text (like File > Download > CSV from Google Sheets) into rows of cells. */
-  function parseCSV(text) {
+  /**
+   * Reads CSV text (File > Download > CSV) or text copied straight out of Google Sheets
+   * (which uses tabs between cells) into rows of cells. A quote mark only starts a
+   * quoted cell at the very beginning of a cell, so the quote marks inside the saved
+   * answers are kept as they are.
+   */
+  function parseCSV(text, delim) {
     text = String(text || "").replace(/^\uFEFF/, "");
+    delim = delim || ",";
     const rows = [];
-    let row = [], cell = "", q = false;
+    let row = [], cell = "", q = false, quoted = false;
     for (let i = 0; i < text.length; i++) {
       const c = text[i];
       if (q) {
         if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
         else if (c === '"') q = false;
         else cell += c;
-      } else if (c === '"') q = true;
-      else if (c === ",") { row.push(cell); cell = ""; }
+      } else if (c === '"' && cell === "" && !quoted) { q = true; quoted = true; }
+      else if (c === delim) { row.push(cell); cell = ""; quoted = false; }
       else if (c === "\n" || c === "\r") {
         if (c === "\r" && text[i + 1] === "\n") i++;
-        row.push(cell); rows.push(row); row = []; cell = "";
+        row.push(cell); rows.push(row); row = []; cell = ""; quoted = false;
       } else cell += c;
     }
     if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
     return rows.filter((r) => r.some((c) => c !== ""));
+  }
+
+  // Last resort for oddly copied text: finds every {...} that starts like a save.
+  function scanForSaves(text) {
+    const found = [];
+    let i = text.indexOf('{"v":');
+    while (i !== -1) {
+      let depth = 0, inStr = false, end = -1;
+      for (let j = i; j < text.length; j++) {
+        const c = text[j];
+        if (inStr) { if (c === "\\") j++; else if (c === '"') inStr = false; }
+        else if (c === '"') inStr = true;
+        else if (c === "{") depth++;
+        else if (c === "}" && --depth === 0) { end = j; break; }
+      }
+      if (end === -1) break;
+      found.push(text.slice(i, end + 1));
+      i = text.indexOf('{"v":', end + 1);
+    }
+    return found;
   }
 
   /** Checks one saved answer and returns it as a clean object, or null if it isn't a real save. */
@@ -117,31 +144,39 @@
   }
 
   /**
-   * Reads the CSV from your Google Sheet. The answers are in the column named "data"
-   * (the question in your form). Returns { rows, saves, ignored }.
+   * Reads your answers from either the Sheet's CSV download or text copied out of the
+   * Sheet (Ctrl+A, Ctrl+C). It doesn't matter which columns you copy or whether the
+   * header row is included: every cell that holds a real save is used.
+   * Returns { rows, saves, ignored }.
    */
-  function fromCSV(text) {
-    const grid = parseCSV(text);
-    if (!grid.length) return { rows: [], saves: 0, ignored: 0 };
-    const head = grid[0].map((h) => h.trim().toLowerCase());
-    let col = head.indexOf("data");
-    if (col === -1) {
-      // Question renamed? Use whichever column holds the saves.
-      let bestCount = 0;
-      head.forEach((_, i) => {
-        const n = grid.slice(1).filter((r) => /^\s*\{/.test(r[i] || "")).length;
-        if (n > bestCount) { bestCount = n; col = i; }
-      });
-    }
-    if (col === -1) return { rows: [], saves: 0, ignored: grid.length - 1, error: "Couldn't find the data column in this file." };
+  function fromText(text) {
+    text = String(text || "");
+    const firstLine = text.split(/\r?\n/, 1)[0];
+    const delim = text.indexOf("\t") !== -1 && (firstLine.indexOf("\t") !== -1 || firstLine.indexOf(",") === -1) ? "\t" : ",";
+    const grid = parseCSV(text, delim);
     const subs = [];
     let ignored = 0;
-    grid.slice(1).forEach((r) => {
-      const s = parseSubmission(r[col] || "");
-      if (s) subs.push(s); else ignored++;
+    grid.forEach((r, i) => {
+      let any = false;
+      r.forEach((cell) => {
+        if (!/^\s*\{/.test(cell)) return;
+        const sv = parseSubmission(cell.trim());
+        if (sv) { subs.push(sv); any = true; }
+      });
+      const isHeader = i === 0 && r.some((c) => /^\s*(timestamp|data)\s*$/i.test(c));
+      if (!any && !isHeader) ignored++;
     });
+    if (!subs.length) {
+      // Copied in some other way? Look for saves anywhere in the text,
+      // including copies where every quote mark got doubled.
+      [text, text.replace(/""/g, '"')].some((t) => {
+        scanForSaves(t).forEach((x) => { const sv = parseSubmission(x); if (sv) subs.push(sv); });
+        return subs.length > 0;
+      });
+      if (subs.length) ignored = 0;
+    }
     return { rows: merge(subs), saves: subs.length, ignored };
   }
 
-  return { ITEMS, ITEM_FIELDS, HEADERS, PAGE_FIELDS, parseCSV, parseSubmission, merge, fromCSV };
+  return { ITEMS, ITEM_FIELDS, HEADERS, PAGE_FIELDS, parseCSV, parseSubmission, merge, fromText, fromCSV: fromText };
 });

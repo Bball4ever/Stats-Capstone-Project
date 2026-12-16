@@ -241,14 +241,40 @@ test("opening the Sheet's CSV: one row per person, junk skipped, nothing runs, n
   assert.deepEqual([shown.n, shown.mean, shown.sd, shown.se, shown.t, shown.df, shown.p],
     ["2", "-0.2500", "0.3536", "0.2500", "-1.0000", "1", "0.5000"]);
 
-  // Opening a newer CSV replaces the data.
-  await page.setInputFiles("#newFile", sheetCSV("newer.csv", [fullSave("p_dddd4444", "A", 1, "finished", all8)]));
+  // Loading newer answers replaces the data.
+  await page.click("#more");
+  await page.setInputFiles("#file", sheetCSV("newer.csv", [fullSave("p_dddd4444", "A", 1, "finished", all8)]));
   await page.waitForFunction(() => document.querySelector(".tile .n").textContent === "1");
   assert.match(await page.textContent(".top"), /newer\.csv/);
 
   // Nothing ever left the browser: the only requests were for the page itself.
   assert.deepEqual([...log.hosts], ["survey.test"]);
   assert.ok(log.requests.every((r) => r.method === "GET"));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("pasting answers copied out of Google Sheets (Ctrl+A, Ctrl+C, Ctrl+V)", async () => {
+  const { page, errors, log, context } = await openDash(createForm());
+  // Nothing useful pasted: a clear message.
+  await page.fill("#paste", "hello\tworld");
+  await page.click("#loadPaste");
+  await page.waitForSelector("text=Couldn't find any survey answers in what you pasted");
+  // What Google Sheets puts on the clipboard: tabs between cells, one line per row,
+  // and the header row too. Quoted cells (with doubled quote marks) work as well.
+  const saves = [fullSave("p_aaaa1111", "A", 1, "in progress", [6]), fullSave("p_aaaa1111", "A", 2, "finished", [6, 7, 5, 8, 4, 9, 6, 7]),
+    fullSave("p_bbbb2222", "B", 1, "in progress", [8, 8])];
+  const lines = saves.map((sv, i) => "12/16/2026 10:0" + i + ":00\t" + (i === 2 ? '"' + JSON.stringify(sv).replace(/"/g, '""') + '"' : JSON.stringify(sv)));
+  await page.fill("#paste", ["Timestamp\tdata"].concat(lines).join("\n"));
+  await page.click("#loadPaste");
+  await page.waitForSelector("#counts");
+  assert.match(await page.textContent(".top"), /From pasted answers \(3 saves\)/);
+  assert.equal(await page.textContent(".tile:nth-child(1) .n"), "2");
+  assert.equal(await page.textContent(".tile:nth-child(2) .n"), "1");
+  // "Load newer answers" goes back to the paste box, empty and ready.
+  await page.click("#more");
+  assert.equal(await page.inputValue("#paste"), "");
+  assert.deepEqual([...log.hosts], ["survey.test"], "nothing pasted is sent anywhere");
   assert.deepEqual(errors, []);
   await context.close();
 });

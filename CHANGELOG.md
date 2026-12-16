@@ -18,6 +18,10 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - The "pairs" count is replaced by how many people started in Group A vs. Group B.
 - The text of any answer is always shown as plain text, and formulas are turned into plain text in the CSV downloads.
 
+### Dashboard: paste instead of download
+- You can copy the whole Sheet (Ctrl+A, Ctrl+C) and paste it into the dashboard, so you don't need to download a CSV. Opening a CSV file still works too.
+- **Load newer answers** goes back to the paste box.
+
 ### Removed
 - `Code.gs` and its tests. The Apps Script version is still in the git history (commit `7663e78`) in case you ever get a teacher's or school account that can run Apps Script.
 
