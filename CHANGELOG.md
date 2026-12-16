@@ -12,6 +12,10 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Survey: bigger, brighter labels
+- The "Written by AI" / "Written by a person" label is now a big colored banner above each piece (blue with a 🤖 for AI, orange with a 🧑 for a person), with a matching colored bar beside the text and a short pop-in when each piece appears. The review page shows the labels in the same colors.
+- Both labels are exactly the same size, shape and style, so the only differences between them are the words, the icon and the color. Blue and orange were picked because they're equally bright, don't mean "good" or "bad" the way green and red do, and are easy to tell apart for colorblind people.
+
 ### Dashboard (`dashboard/index.html` and new `dashboard/forms-data.js`)
 - Instead of a password, you download your Sheet as a CSV and click **Open CSV**. The file is read in your browser; nothing is uploaded or kept.
 - `forms-data.js` turns the Sheet's rows (several saves per person) into one row per person with the v1 columns. It follows the v1 script's rules: the newest save wins, finished stays finished, and it works out `started_at`, `last_update` and `finished_at`. It skips anything that isn't a real save (like a test answer or a blank row).

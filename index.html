@@ -36,10 +36,30 @@
   .progress { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 14px; }
   .progress > div { height: 100%; background: var(--accent); transition: width 0.25s ease; }
   .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  /* The label is what this survey tests, so it's big and hard to miss. Both labels are
+     exactly the same size, shape and style; only the words, icon and color differ.
+     Blue and orange are equally bright, carry no "good/bad" meaning (unlike green/red),
+     and are easy to tell apart for colorblind people. */
+  :root { --label-ai: #1c7ed6; --label-person: #e8590c; }
   .badge {
-    display: inline-block; font-size: 0.85rem; font-weight: 600; letter-spacing: 0.01em;
-    padding: 5px 12px; border-radius: 99px; background: var(--badge); color: #3b3a37; margin-bottom: 16px;
+    display: block; text-align: center; font-size: 1.45rem; font-weight: 800; letter-spacing: 0.01em;
+    padding: 16px 18px; border-radius: 14px; color: #ffffff; margin-bottom: 22px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+    animation: badge-pop 0.45s ease-out;
   }
+  .badge.ai { background: var(--label-ai); }
+  .badge.person { background: var(--label-person); }
+  .badge::before { margin-right: 10px; font-size: 1.6rem; vertical-align: -3px; }
+  .badge.ai::before { content: "🤖"; }
+  .badge.person::before { content: "🧑"; }
+  .piece.ai, .piece.person { border-left: 6px solid; padding-left: 16px; }
+  .piece.ai { border-color: var(--label-ai); }
+  .piece.person { border-color: var(--label-person); }
+  .tag { display: inline-block; padding: 1px 9px; border-radius: 99px; color: #ffffff; font-size: 0.85rem; font-weight: 700; }
+  .tag.ai { background: var(--label-ai); }
+  .tag.person { background: var(--label-person); }
+  @keyframes badge-pop { 0% { transform: scale(0.8); opacity: 0; } 70% { transform: scale(1.04); opacity: 1; } 100% { transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .badge { animation: none; } }
   .piece {
     font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; line-height: 1.6;
     white-space: pre-line; margin: 0 0 26px;
@@ -81,6 +101,7 @@
     .card { padding: 22px 16px; }
     .scale { grid-template-columns: repeat(5, 1fr); }
     .piece { font-size: 1.12rem; }
+    .badge { font-size: 1.3rem; padding: 14px 12px; }
   }
 </style>
 </head>
@@ -452,8 +473,8 @@ function renderItem() {
   app.innerHTML = `
     <div class="progress"><div style="width:${(step / 10) * 100}%"></div></div>
     <div class="meta"><span>${step} of 8</span><span>${esc(it.type)}</span></div>
-    <span class="badge">${badgeText(labelFor(it))}</span>
-    <p class="piece">${esc(it.text)}</p>
+    <div class="badge ${labelFor(it) === "AI" ? "ai" : "person"}" role="note">${badgeText(labelFor(it))}</div>
+    <p class="piece ${labelFor(it) === "AI" ? "ai" : "person"}">${esc(it.text)}</p>
     <p class="q">How much do you like this?</p>
     <div class="scale">${scale}</div>
     <div class="ends"><span>1 = not for me</span><span>10 = loved it</span></div>
@@ -504,7 +525,7 @@ function renderReview() {
     return `
       <div class="review-item">
         <div class="review-text">
-          <div class="review-head">${pos + 1}. ${esc(it.type)} · ${badgeText(labelFor(it))}</div>
+          <div class="review-head">${pos + 1}. ${esc(it.type)} · <span class="tag ${labelFor(it) === "AI" ? "ai" : "person"}">${badgeText(labelFor(it))}</span></div>
           <div class="review-preview">${esc(it.text.replace(/\n/g, " "))}</div>
           <div class="review-rating">Your rating: <strong>${d.rating}</strong></div>
         </div>
