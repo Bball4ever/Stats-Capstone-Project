@@ -148,6 +148,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
+const DASH_VERSION = "2.1.2"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -464,6 +465,7 @@ function renderStart(msg) {
       <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
       <p class="muted">Just want to look around? Demo data is made up, but it looks like real responses.</p>
       <button class="btn ghost" id="demo" type="button">Use demo data</button>
+      <p class="muted small" id="version" style="margin:18px 0 0">Dashboard version ${DASH_VERSION}</p>
     </div>`;
   wireFilePicker("file", "fileErr");
   document.getElementById("loadPaste").onclick = () => {
