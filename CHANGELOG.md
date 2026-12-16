@@ -1,5 +1,29 @@
 # Changelog
 
+## v2.1: Google Forms instead of Apps Script (December 2026)
+
+Google wouldn't let the project's Google account use Apps Script, so v2.1 saves answers
+through a Google Form instead. No script, no passwords, nothing to deploy.
+
+### Survey (`index.html`)
+- Each save fills in the Google Form's one `data` question with all the tracked fields (as JSON). The form adds a row to its linked Google Sheet.
+- The pieces, labels, wording, screens, tracked fields and save timing (Start, about once a minute, leaving the tab, Submit) are the same as v2.
+- **Groups are now a fair coin flip for each person.** Balanced pairs need something that remembers who already got A or B, and a form can't do that. The `pair` column is now blank.
+- Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
+- Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
+
+### Dashboard (`dashboard/index.html` and new `dashboard/forms-data.js`)
+- Instead of a password, you download your Sheet as a CSV and click **Open CSV**. The file is read in your browser; nothing is uploaded or kept.
+- `forms-data.js` turns the Sheet's rows (several saves per person) into one row per person with the v1 columns. It follows the v1 script's rules: the newest save wins, finished stays finished, and it works out `started_at`, `last_update` and `finished_at`. It skips anything that isn't a real save (like a test answer or a blank row).
+- The "pairs" count is replaced by how many people started in Group A vs. Group B.
+- The text of any answer is always shown as plain text, and formulas are turned into plain text in the CSV downloads.
+
+### Removed
+- `Code.gs` and its tests. The Apps Script version is still in the git history (commit `7663e78`) in case you ever get a teacher's or school account that can run Apps Script.
+
+### Tests
+- New `tests/forms-data.test.js`. The survey, dashboard and load tests now use a fake copy of the Google Form. Run with `npm test`.
+
 ## v2 (December 2026)
 
 ### New: dashboard (`dashboard/index.html`)

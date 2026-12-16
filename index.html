@@ -92,15 +92,18 @@
 
 <script>
 /* ===================== SETTINGS ===================== */
-// Paste your Google Apps Script web app URL between the quotes.
-// It should start with https://script.google.com/ and end with /exec
-// While this still says PASTE..., the survey runs in demo mode and saves nothing.
-const SCRIPT_URL = "PASTE_YOUR_SCRIPT_URL_HERE";
+// Answers are saved by submitting your Google Form (see README.md).
+// Both values come from the form's "Get pre-filled link":
+//   https://docs.google.com/forms/d/e/FORM_ID/viewform?usp=pp_url&FORM_FIELD=test
+// If either one is blank, the survey runs in demo mode and saves nothing.
+const FORM_ID = "1FAIpQLSeyetCfNxoSG4BfD5BKgvc9Yw3bA0dlwClGBpWhfS_-1eduEg";
+const FORM_FIELD = "entry.1273580592";
 /* ==================================================== */
 
-const DEMO = !/^https:\/\//.test(SCRIPT_URL);
+const FORM_URL = "https://docs.google.com/forms/d/e/" + FORM_ID + "/formResponse";
+const DEMO = !/^[A-Za-z0-9_-]{20,}$/.test(FORM_ID) || !/^entry\.\d+$/.test(FORM_FIELD);
 // v2: progress saves go out at most about once a minute (plus on Start, when the
-// tab is hidden, and on Submit), so the script is never flooded.
+// tab is hidden, and on Submit), so each person only adds a few rows to the Sheet.
 const SAVE_EVERY_MS = 60 * 1000;
 const STORE_KEY = "qrs_state_v1";
 const DONE_KEY = "qrs_done_v1";
@@ -155,6 +158,9 @@ function labelFor(item, group) {
 }
 function badgeText(label) { return label === "AI" ? "Written by AI" : "Written by a person"; }
 function curItem() { return ITEMS[S.order[S.pos]]; }
+function coinFlip() {
+  try { return crypto.getRandomValues(new Uint8Array(1))[0] < 128; } catch (e) { return Math.random() < 0.5; }
+}
 function makeId() { return "p_" + Math.random().toString(36).slice(2, 9) + now().toString(36); }
 
 /* ---------- state ---------- */
@@ -275,10 +281,22 @@ function fields() {
 }
 
 /* ---------- sending ---------- */
+// Everything about this save, packed into one piece of text for the form's "data" answer.
+// group, started and t (the time of this save) go along because there's no script to
+// remember them; the dashboard works out started_at, last_update and finished_at from them.
 function payload(extra) {
   S.seq++;
   persist();
-  return JSON.stringify(Object.assign({ id: S.id, seq: S.seq, fields: fields() }, extra || {}));
+  return JSON.stringify(Object.assign(
+    { v: 2, id: S.id, seq: S.seq, group: S.group, started: S.startedAt || null, t: now(), fields: fields() },
+    extra || {}));
+}
+
+// The form submission itself: the "data" answer, the way Google Forms expects it.
+function formBody(body) {
+  const f = new URLSearchParams();
+  f.append(FORM_FIELD, body);
+  return f;
 }
 
 function clearSaveTimer() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } }
@@ -302,9 +320,9 @@ function send(beacon) {
   if (DEMO) { console.log("[demo] would save:", JSON.parse(body)); return; }
   try {
     if (beacon && navigator.sendBeacon) {
-      navigator.sendBeacon(SCRIPT_URL, new Blob([body], { type: "text/plain;charset=utf-8" }));
+      navigator.sendBeacon(FORM_URL, formBody(body));
     } else {
-      fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", keepalive: true, body }).catch(() => {});
+      fetch(FORM_URL, { method: "POST", mode: "no-cors", keepalive: true, body: formBody(body) }).catch(() => {});
     }
   } catch (e) {}
 }
@@ -314,16 +332,14 @@ async function sendFinal() {
   clearSaveTimer();
   const body = payload();
   if (DEMO) { console.log("[demo] would save (final):", JSON.parse(body)); return true; }
-  try {
-    const r = await fetch(SCRIPT_URL, { method: "POST", body });
-    const j = await r.json();
-    return !!j.ok;
-  } catch (e) {
-    // If the answer couldn't be read, send it once more the simple way.
-    // The script ignores duplicates, so this can't double count.
-    try { await fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", body }); return true; }
-    catch (e2) { return false; }
+  // Google Forms doesn't let other pages read its reply, so "sent" means the
+  // internet connection worked. If it didn't, try once more before giving up.
+  // The dashboard ignores duplicates, so sending twice can't double count.
+  for (let tries = 0; tries < 2; tries++) {
+    try { await fetch(FORM_URL, { method: "POST", mode: "no-cors", body: formBody(body) }); return true; }
+    catch (e) {}
   }
+  return false;
 }
 
 /* ---------- actions ---------- */
@@ -335,18 +351,11 @@ async function startSurvey() {
   err.textContent = "";
   const id = makeId();
   try {
-    let group, pair;
-    if (DEMO) {
-      group = Math.random() < 0.5 ? "A" : "B";
-      pair = 0;
-    } else {
-      const r = await fetch(SCRIPT_URL + "?action=assign&id=" + encodeURIComponent(id));
-      const j = await r.json();
-      if (!j.ok || (j.group !== "A" && j.group !== "B")) throw new Error(j.error || "bad answer");
-      group = j.group;
-      pair = j.pair;
-    }
-    S = newState(id, group, pair);
+    // v2 (Google Forms): there's no script to hand out balanced pairs, so each person's
+    // group is a fair coin flip. Their group is saved on this device, so reloading keeps it.
+    const group = coinFlip() ? "A" : "B";
+    S = newState(id, group, "");
+    S.startedAt = now();
     go("item", 0);
   } catch (e) {
     btn.disabled = false;
@@ -402,7 +411,7 @@ async function submit() {
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
 function render() {
-  banner.innerHTML = DEMO ? '<div class="banner"><strong>Demo mode:</strong> the script link isn\'t set up yet, so nothing is being saved.</div>' : "";
+  banner.innerHTML = DEMO ? '<div class="banner"><strong>Demo mode:</strong> the Google Form link isn\'t set up yet, so nothing is being saved.</div>' : "";
   if (!S || S.screen === "start") return renderStart();
   if (S.screen === "item") return renderItem();
   if (S.screen === "about") return renderAbout();

@@ -1,14 +1,15 @@
 // Headless-browser tests for dashboard/index.html: the t-test math, demo data,
-// every chart and table, both CSV downloads, and the password flow against the
-// real Code.gs (on fake Google services). Also saves screenshots to look at.
+// every chart and table, both CSV downloads, and opening the CSV from your Google
+// Sheet (including junk and booby-trapped rows). Also saves screenshots to look at.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const { devices } = require("playwright");
-const { createGas, seeded } = require("./gas-mock");
-const { launch, wire, SITE, SCRIPT_URL } = require("./browser");
+const os = require("os");
+const FD = require("../dashboard/forms-data.js");
+const { launch, wire, createForm, SITE } = require("./browser");
 
 const DASH = SITE + "dashboard/";
 const SHOTS = process.env.SCREENSHOT_DIR || path.join(__dirname, "screenshots");
@@ -16,9 +17,9 @@ let browser;
 test.before(async () => { browser = await launch(); });
 test.after(async () => { await browser.close(); });
 
-async function openDash(gas, contextOpts) {
+async function openDash(form, contextOpts) {
   const context = await browser.newContext(Object.assign({ acceptDownloads: true }, contextOpts || {}));
-  const log = await wire(context, gas);
+  const log = await wire(context, form);
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -46,7 +47,7 @@ async function download(page, button) {
 }
 
 test("t-test math matches examples worked by hand", async () => {
-  const { page, context } = await openDash(createGas());
+  const { page, context } = await openDash(createForm());
   const r = await page.evaluate(() => {
     const S = window.Stats;
     return {
@@ -86,10 +87,9 @@ test("t-test math matches examples worked by hand", async () => {
 });
 
 test("demo data: every section, chart and table renders with no console errors", async () => {
-  const gas = createGas();
-  const { page, errors, context } = await openDash(gas);
-  // Key screen first, nothing else.
-  assert.equal(await page.isVisible("#key"), true);
+  const { page, errors, context } = await openDash(createForm());
+  // Start screen first, nothing else.
+  assert.equal(await page.isVisible('label[for="file"]'), true);
   assert.equal(await page.$("#counts"), null);
   await page.click("#demo");
   await page.waitForSelector("#counts");
@@ -125,7 +125,7 @@ test("demo data: every section, chart and table renders with no console errors",
   const wide = await download(page, "#csvWide");
   const w = parseCSV(wide.text);
   assert.equal(wide.name, "survey-wide.csv");
-  assert.deepEqual(w[0], gas.headers(), "wide CSV has the same columns as the Sheet");
+  assert.deepEqual(w[0], FD.HEADERS, "wide CSV has the same columns as the Sheet");
   assert.equal(w.length - 1, finished);
   const long = await download(page, "#csvLong");
   const l = parseCSV(long.text);
@@ -157,54 +157,98 @@ test("demo data: every section, chart and table renders with no console errors",
   await page.hover("#c-type svg path[data-tip]");
   assert.match(await page.textContent("#tip"), /mean/);
 
-  await page.click("#forget");
-  assert.equal(await page.isVisible("#key"), true);
+  await page.click("#close");
+  assert.equal(await page.isVisible('label[for="file"]'), true);
   assert.deepEqual(errors, []);
   await context.close();
 });
 
-test("live data: password check, saved on this device only, and sent only to the script", async () => {
-  const gas = createGas({ random: seeded(4) });
-  for (let i = 0; i < 6; i++) gas.assign("live" + i);
-  gas.post({ id: "live0", seq: 9, fields: { status: "finished", furthest_reached: "submitted", joke_brother_rating: 9, story_lighthouse_rating: 4, joke_brother_label: "AI", story_lighthouse_label: "Person" } });
-  gas.call("setup");
-  const key = gas.props.DASHBOARD_KEY;
+// Writes a CSV like the one you download from the Google Sheet, to a temp file.
+function sheetCSV(name, saves, extraRows) {
+  const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+  const text = ["Timestamp,data"].concat(saves.map((sv, i) => q("12/16/2026 10:0" + (i % 10) + ":00") + "," + q(JSON.stringify(sv))), extraRows || []).join("\r\n") + "\r\n";
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "csv-")), name);
+  fs.writeFileSync(file, text);
+  return file;
+}
+const T = Date.UTC(2026, 11, 16, 15, 0, 0);
+const LABEL_A = { joke_brother: "AI", story_lighthouse: "Person", poem_rain: "AI", review_umbrella: "Person", joke_plant: "Person", story_oak: "AI", poem_dog: "Person", review_alarm: "AI" };
+// A save like the survey sends. ratings are in the order of FD.ITEMS; missing = not rated yet.
+function fullSave(id, group, seq, status, ratings, extra) {
+  const f = { status, total_secs: 80, furthest_reached: status === "finished" ? "submitted" : "piece 3 of 8", last_screen: status === "finished" ? "submitted" : "piece 3 of 8 (poem_rain)",
+    item_order: FD.ITEMS.join(" > "), back_count: 1, back_secs: 2, review_secs: 9, review_edits: 0, ai_use: "Every day", age_range: "18 to 24" };
+  FD.ITEMS.forEach((k, i) => {
+    const lab = group === "A" ? LABEL_A[k] : LABEL_A[k] === "AI" ? "Person" : "AI";
+    const r = ratings[i] === undefined ? "" : ratings[i];
+    Object.assign(f, { [k + "_label"]: lab, [k + "_rating"]: r, [k + "_first_rating"]: r, [k + "_changes"]: 0, [k + "_secs"]: 10, [k + "_visits"]: r === "" ? 0 : 1, [k + "_position"]: i + 1 });
+  });
+  return { v: 2, id, seq, group, started: T, t: T + seq * 1000, fields: Object.assign(f, extra || {}) };
+}
 
-  const { page, errors, log, context } = await openDash(gas);
-  assert.equal(await page.isEnabled("#key"), true, "live mode is on once the script URL is set");
-  await page.fill("#key", "wrong-password");
-  await page.click("#open");
-  await page.waitForSelector("text=wrong password");
-  assert.equal(await page.evaluate(() => localStorage.getItem("qrs_dashboard_key")), null);
+test("opening the Sheet's CSV: one row per person, junk skipped, nothing runs, nothing is sent", async () => {
+  const { page, errors, log, context } = await openDash(createForm());
+  // Not a survey file: a clear message, and we stay on the start screen.
+  await page.setInputFiles("#file", sheetCSV("wrong.csv", []));
+  await page.waitForSelector("text=doesn't have any survey answers");
 
-  await page.fill("#key", key);
-  await page.click("#open");
+  const all8 = [6, 7, 5, 8, 4, 9, 6, 7];
+  const evil = '<img src=x onerror="window.__pwned=1">';
+  const file = sheetCSV("Stats Capstone Responses - Form Responses 1.csv", [
+    fullSave("p_aaaa1111", "A", 1, "in progress", [6]),
+    fullSave("p_aaaa1111", "A", 3, "finished", all8),
+    fullSave("p_aaaa1111", "A", 2, "in progress", [6, 7]),
+    fullSave("p_aaaa1111", "A", 3, "finished", all8), // the retry of the final save
+    fullSave("p_bbbb2222", "B", 1, "in progress", [8, 8], { last_screen: evil, ai_use: '=HYPERLINK("http://x","click")' }),
+    fullSave("p_cccc3333", "B", 2, "finished", [9, 3, 9, 3, 9, 3, 9, 3])
+  ], ['"12/16/2026 9:59:00",test', '"12/16/2026 10:30:00","not a save"']);
+  await page.setInputFiles("#file", file);
   await page.waitForSelector("#counts");
-  assert.equal(await page.textContent(".tile:nth-child(1) .n"), "6");
-  assert.equal(await page.textContent(".tile:nth-child(2) .n"), "1");
-  assert.match(await page.textContent(".top"), /Live data/);
-  assert.equal(await page.evaluate(() => localStorage.getItem("qrs_dashboard_key")), key);
+  assert.match(await page.textContent(".top"), /Stats Capstone Responses - Form Responses 1\.csv/);
+  assert.match(await page.textContent(".top"), /6 saves, 2 other rows skipped/);
+  assert.equal(await page.textContent(".tile:nth-child(1) .n"), "3", "3 people started");
+  assert.equal(await page.textContent(".tile:nth-child(2) .n"), "2", "2 finished");
+  assert.equal(await page.textContent(".tile:nth-child(6) .n"), "1 / 2", "started in A / B");
+  assert.equal(await page.locator("#people tbody tr").count(), 2);
+  await page.click("#fAll");
+  assert.equal(await page.locator("#people tbody tr").count(), 3);
 
-  // New data shows up on Refresh.
-  gas.assign("live6");
-  await page.click("#refresh");
-  await page.waitForFunction(() => document.querySelector(".tile .n").textContent === "7");
+  // The booby-trapped answer shows up as plain text, and nothing runs.
+  assert.equal(await page.evaluate(() => window.__pwned), undefined);
+  assert.equal(await page.locator("img").count(), 0);
+  assert.ok((await page.textContent("#quitters")).includes(evil));
+  // In the downloaded CSV, the formula is turned into plain text so spreadsheet apps won't run it.
+  const wide = parseCSV((await download(page, "#csvWide")).text);
+  assert.deepEqual(wide[0], FD.HEADERS);
+  const col = (k) => FD.HEADERS.indexOf(k);
+  const b = wide.find((r) => r[0] === "p_bbbb2222");
+  assert.equal(b[col("ai_use")], `'=HYPERLINK("http://x","click")`);
+  const a = wide.find((r) => r[0] === "p_aaaa1111");
+  assert.equal(a[col("status")], "finished");
+  assert.equal(a[col("seq")], "3");
+  assert.equal(a[col("finished_at")], new Date(T + 3000).toISOString());
+  assert.equal(a[col("pair")], "");
 
-  // Coming back later skips the password screen.
-  await page.reload();
-  await page.waitForSelector("#counts");
+  // The t-test, worked by hand for the 2 finished people:
+  //   Person A (group A) rated 6,7,5,8,4,9,6,7. AI-labeled pieces (joke_brother, poem_rain,
+  //   story_oak, review_alarm) got 6,5,9,7 = 6.75 average; Person-labeled got 7,8,4,6 = 6.25.
+  //   Difference = 6.25 - 6.75 = -0.5.
+  //   Person C (group B, labels flipped) rated 9,3,9,3,9,3,9,3. Person-labeled (joke_brother,
+  //   poem_rain, story_oak, review_alarm) got 9,9,3,3 = 6; AI-labeled got 3,3,9,9 = 6. Difference = 0.
+  //   n = 2, mean = -0.25, SD = sqrt((0.25² + 0.25²)/1) = 0.3536, SE = 0.3536/sqrt(2) = 0.25,
+  //   t = -0.25/0.25 = -1, df = 1, and with df = 1 the two-sided p = 1 - (2/π)·atan(1) = 0.5.
+  await page.click("#check summary");
+  const shown = Object.fromEntries(await page.$$eval("#ttest dd", (dds) => dds.map((d) => [d.dataset.k, d.textContent])));
+  assert.deepEqual([shown.n, shown.mean, shown.sd, shown.se, shown.t, shown.df, shown.p],
+    ["2", "-0.2500", "0.3536", "0.2500", "-1.0000", "1", "0.5000"]);
 
-  // The password never went anywhere except the script.
-  for (const r of log.requests) {
-    if ((r.body || "").includes(key) || r.url.includes(key)) assert.equal(r.url, SCRIPT_URL, "password only sent to the script");
-  }
-  assert.deepEqual([...log.hosts].sort(), ["script.google.com", "survey.test"]);
-  assert.ok(log.requests.every((r) => !r.url.includes(key)), "password is never put in a URL");
+  // Opening a newer CSV replaces the data.
+  await page.setInputFiles("#newFile", sheetCSV("newer.csv", [fullSave("p_dddd4444", "A", 1, "finished", all8)]));
+  await page.waitForFunction(() => document.querySelector(".tile .n").textContent === "1");
+  assert.match(await page.textContent(".top"), /newer\.csv/);
 
-  // Forget password.
-  await page.click("#forget");
-  assert.equal(await page.isVisible("#key"), true);
-  assert.equal(await page.evaluate(() => localStorage.getItem("qrs_dashboard_key")), null);
+  // Nothing ever left the browser: the only requests were for the page itself.
+  assert.deepEqual([...log.hosts], ["survey.test"]);
+  assert.ok(log.requests.every((r) => r.method === "GET"));
   assert.deepEqual(errors, []);
   await context.close();
 });
@@ -212,8 +256,8 @@ test("live data: password check, saved on this device only, and sent only to the
 test("screenshots on a Chromebook-size screen and a phone, with nothing sticking out sideways", async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
   for (const [name, opts] of [["desktop", { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 }], ["phone", devices["iPhone 13"]]]) {
-    const { page, errors, context } = await openDash(createGas(), opts);
-    await page.screenshot({ path: path.join(SHOTS, `${name}-key.png`) });
+    const { page, errors, context } = await openDash(createForm(), opts);
+    await page.screenshot({ path: path.join(SHOTS, `${name}-start.png`) });
     await page.click("#demo");
     await page.waitForSelector("#counts");
     await page.click("#check summary");

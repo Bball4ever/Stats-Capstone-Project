@@ -2,11 +2,13 @@
 
 A one-link survey that tests whether a "Written by AI" label changes how people rate short pieces of writing.
 
-- People open one link, tap Start, and get put in Group A or Group B in random pairs (every 2 people get one A and one B).
+- People open one link, tap Start, and a coin flip puts them in Group A or Group B.
 - They rate 8 pieces (2 jokes, 2 short stories, 2 poems, 2 product reviews) in a random order, from 1 to 10.
 - They can go back to earlier pieces at any time, and they can edit any answer from the review page before submitting.
-- Everything gets saved to a Google Sheet in your Google Drive, including time on each piece, how often people go back, and where people quit.
-- **New in v2:** a private dashboard with live counts, a quit funnel, graphs, CSV downloads, and a hidden "Check your work" paired t-test. See [CHANGELOG.md](CHANGELOG.md).
+- Everything gets saved through a Google Form into a Google Sheet in your Google Drive, including time on each piece, how often people go back, and where people quit.
+- A dashboard turns the Sheet into counts, a quit funnel, graphs, CSV downloads, and a hidden "Check your work" paired t-test.
+
+What changed and why: [CHANGELOG.md](CHANGELOG.md).
 
 ## What's in here
 
@@ -14,7 +16,7 @@ A one-link survey that tests whether a "Written by AI" label changes how people 
 |---|---|
 | `index.html` | The survey itself. GitHub Pages hosts this. |
 | `dashboard/index.html` | The dashboard. It's at your survey link + `dashboard/`. |
-| `Code.gs` | The Google Apps Script that hands out groups, saves answers, and feeds the dashboard. It goes in your Google Sheet. The copy here is just for safekeeping. |
+| `dashboard/forms-data.js` | Turns the Sheet's rows into one row per person. The dashboard uses it. |
 | `README.md` | This guide. |
 | `CHANGELOG.md` | What changed in each version. |
 | `versions/v1/` | The original v1 files, untouched. |
@@ -22,87 +24,82 @@ A one-link survey that tests whether a "Written by AI" label changes how people 
 
 ---
 
-## Setup (about 10 minutes, all in the browser on your Chromebook)
+## How saving works
 
-You only do two things: set up the Google Sheet script, and turn on GitHub Pages.
+There's no Google Apps Script anymore. Instead:
 
-### Step 1: Set up the Google Sheet and script
+1. Your Google Form has one question, `data`.
+2. When the survey saves, it fills in that form behind the scenes. Everything about the person goes into that one answer as packed-up text (JSON).
+3. The form puts each save into your Google Sheet as a new row. One person makes about 4 rows: a save when they start, about once a minute while they go, one when they leave the tab, and one when they submit.
+4. The dashboard reads the Sheet and keeps the newest save for each person, so you get one row per person with all the columns below.
 
-1. Go to **sheets.new** while signed into your Gmail. Name the sheet something like `Stats Capstone Responses`.
-2. Click **Extensions > Apps Script**.
-3. Delete the starter code. Open `Code.gs` in this repo on GitHub, click the **Copy raw file** button (two overlapping squares, top right of the code), paste it into Apps Script, and click the **Save** icon.
-4. **Make your dashboard password:** in the dropdown at the top (next to **Debug**), pick **setup**, then click **Run**.
-   - Google will ask for permission: click **Review permissions** and pick your account.
-   - If you see "Google hasn't verified this app," click **Advanced**, then **Go to (your project name)**, then **Allow**. This is normal for a script you made yourself.
-   - The **Execution log** opens at the bottom and says `Your dashboard password is: xxxx-xxxx-xxxx-xxxx`. Write it down somewhere safe. (Lost it? Run **showDashboardPassword** the same way.)
-5. Click **Deploy > New deployment**.
-6. Click the gear icon next to "Select type" and choose **Web app**.
-7. Set:
-   - **Execute as:** Me
-   - **Who has access:** Anyone
-8. Click **Deploy**, then copy the **Web app URL**. It starts with `https://script.google.com/macros/s/` and ends with `/exec`.
+The Sheet itself is hard to read because of the packed-up text. Use the dashboard, or its **wide CSV** download for a normal, readable spreadsheet.
 
-### Step 2: Put the script URL into the survey and dashboard
+## Setup (all in the browser on your Chromebook)
 
-The easiest way: **send the Web app URL to Claude** and it'll put it in both files for you.
+### Step 1: The Google Form (done)
 
-To do it yourself instead: open `index.html` on GitHub, click the pencil icon, and find this line near the top of the `<script>` section:
+Already done, and the survey is already pointed at your form. For the record, the form has:
+- One **Paragraph** question named `data`, not required
+- **Collect email addresses:** Do not collect. **Limit to 1 response:** off
+- Published so **anyone with the link** can respond
+- Linked to a Google Sheet (Responses tab, **Link to Sheets**)
+
+The two settings that connect the survey to the form are near the top of the `<script>` section in `index.html`:
 ```js
-const SCRIPT_URL = "PASTE_YOUR_SCRIPT_URL_HERE";
+const FORM_ID = "1FAIpQLSe...";
+const FORM_FIELD = "entry.1273580592";
 ```
-Replace `PASTE_YOUR_SCRIPT_URL_HERE` with your Web app URL (keep the quotes) and commit. Then do the exact same thing in `dashboard/index.html`.
+Both come from the form's **⋮ > Get pre-filled link**, which looks like `https://docs.google.com/forms/d/e/FORM_ID/viewform?usp=pp_url&FORM_FIELD=test`. **Don't delete the `data` question or make a new form**: that changes these numbers, and saves would stop arriving. (If you ever do, send Claude the new pre-filled link.) Renaming the form or the question is fine.
 
-### Step 3: Turn on GitHub Pages
+### Step 2: Turn on GitHub Pages
 
 1. In this repo, go to **Settings > Pages**.
 2. Under "Build and deployment," set Source to **Deploy from a branch**, branch **main**, folder **/ (root)**, and click **Save**.
 3. Wait a minute or two. Your links will be:
    ```
-   Survey:     https://YOUR-GITHUB-USERNAME.github.io/Stats-Capstone-Project/
-   Dashboard:  https://YOUR-GITHUB-USERNAME.github.io/Stats-Capstone-Project/dashboard/
+   Survey:     https://bball4ever.github.io/Stats-Capstone-Project/
+   Dashboard:  https://bball4ever.github.io/Stats-Capstone-Project/dashboard/
    ```
 
-If the survey shows a yellow **Demo mode** banner, the script URL isn't in `index.html` yet. Demo mode works but saves nothing. The dashboard's **Use demo data** button always works, even before setup.
+### Step 3: Test before you send it out
 
-### Step 4: Test before you send it out
-
-1. Open your survey link and take the survey **4 times** (an even number so the pairs come out even). To retake it on the same device, add `?reset` to the end of the link:
+1. Open your survey link and take the survey **4 times**. To retake it on the same device, add `?reset` to the end of the link:
    ```
-   https://YOUR-GITHUB-USERNAME.github.io/Stats-Capstone-Project/?reset
+   https://bball4ever.github.io/Stats-Capstone-Project/?reset
    ```
    Do at least one run on your phone.
 2. On one run, try the Back button and the Edit buttons. On another, **quit halfway** (just close the tab).
-3. Check the Sheet:
-   - 4 rows showed up.
-   - Each pair (pair 1, pair 2) has one A and one B.
-   - The finished runs say `finished`, and the one you quit says `in progress` with the spot you stopped at.
-   - Saves now happen about once a minute instead of on every screen, so a row can be up to a minute behind while someone is still taking it. It catches up the moment they submit or leave the page.
-4. Open the dashboard link, type your password, and check that it shows the same 4 people. Tap **Everyone** to see the one who quit.
-5. When everything looks right:
-   - **Delete the test rows** in the Sheet (keep the header row).
-   - In Apps Script, pick **resetCounter** from the dropdown at the top and click **Run**. Now the real survey starts at pair 1.
+3. Open the Google Sheet linked to your form. New rows should show up (several per run) with a long `{"v":2,"id":...}` text in the `data` column.
+4. Open the dashboard and load your answers:
+   - In the Sheet, click **File > Download > Comma-separated values (.csv)**.
+   - On the dashboard, click **Open CSV** and pick the file you just downloaded (it's in your **Downloads** folder).
+   - Check: 4 people started, 3 finished. Tap **Everyone** to see the one who quit and where they stopped.
+5. When everything looks right, **delete the test rows** in the Sheet: click the row numbers on the left (click the first, Shift+click the last), right-click, **Delete rows**. Keep row 1 (the header). Also, in the form's **Responses** tab, click **⋮ > Delete all responses** so the form's own summary starts fresh.
 6. Send the regular survey link out.
 
 ### Things to remember
 
 - **Never share the `?reset` link.** It lets people take the survey again.
-- **Never share the dashboard password.** Anyone with it can see every answer. If it gets out, run **newDashboardPassword** in Apps Script to make a new one (the old one stops working right away).
-- **If you change `Code.gs` later,** saving isn't enough. Go to **Deploy > Manage deployments**, click the pencil icon, set **Version** to **New version**, and click **Deploy**. The URL stays the same. If you skip this, the old code keeps running.
-- The dashboard remembers your password on that device only. Tap **Forget password** on a shared computer when you're done.
+- **Keep the form accepting responses** (the **Accepting responses** switch in the form's Responses tab). If it's off, saves silently stop arriving.
+- **Don't share the Sheet or the form's edit link.** The survey link only lets people answer, not see answers.
+- To see new answers on the dashboard, download a fresh CSV from the Sheet and click **Open newer CSV**. The dashboard reads the file on your device and doesn't upload or keep it.
 
 ---
 
-## What each column in the Sheet means
+## What each column means
 
-**One row per person.** The row is created when they tap Start and keeps updating as they go, so people who quit still show up.
+These are the columns on the dashboard and in the **wide CSV** download (the same columns the v1 Sheet had).
+
+**One row per person.** Their first save happens when they tap Start, and it keeps updating as they go, so people who quit still show up.
 
 | Column | Meaning |
 |---|---|
 | `id` | Random anonymous ID |
-| `group` | A or B |
-| `pair` | Which pair they're in. Every pair has one A and one B. |
-| `status` | `started` (tapped Start), `in progress`, or `finished` |
-| `started_at`, `last_update`, `finished_at` | Timestamps |
+| `group` | A or B (a coin flip for each person) |
+| `pair` | Always blank in this version. v1 handed out groups in balanced pairs, which needs a script. |
+| `status` | `in progress` or `finished` |
+| `started_at`, `last_update`, `finished_at` | Timestamps (from the survey taker's device clock, in UTC) |
 | `total_secs` | Seconds actively on the survey. Time spent in another tab or app doesn't count. |
 | `furthest_reached` | The furthest screen they got to |
 | `last_screen` | Where they were last. For people who quit, this is where they quit. |
@@ -113,7 +110,7 @@ If the survey shows a yellow **Demo mode** banner, the script URL isn't in `inde
 | `review_edits` | Times they tapped Edit on the review page |
 | `ai_use` | How often they use AI tools |
 | `age_range` | Their age range |
-| `seq` | Internal counter. Ignore it. |
+| `seq` | Internal counter: how many saves they made. Ignore it. |
 
 **For each of the 8 pieces** (`joke_brother`, `story_lighthouse`, `poem_rain`, `review_umbrella`, `joke_plant`, `story_oak`, `poem_dog`, `review_alarm`):
 
@@ -154,7 +151,7 @@ Positive means they rated the "Person" pieces higher. Because each person rated 
 
 Both downloads match what the dashboard is showing: **Finished only** or **Everyone**.
 
-**Wide CSV** (`survey-wide.csv`): one row per person, with exactly the same columns as the Sheet (the tables above).
+**Wide CSV** (`survey-wide.csv`): one row per person, with the columns in the tables above.
 
 **Long CSV** (`survey-long.csv`): one row per person per piece (8 rows per person). Good for graphs by piece or type.
 
@@ -176,8 +173,9 @@ Both downloads match what the dashboard is showing: **Finished only** or **Every
 
 - People who chose to take it are not a random sample of everyone, so results only describe people like the ones who took it.
 - Someone could take it twice on two different devices. The survey only blocks retakes on the same device.
-- Groups are balanced by who **starts** the survey. If people quit, the finished counts in A and B can drift apart a little.
-- Answers are stored in a Google Sheet in my own Google Drive. Only I can open the Sheet, and only someone with the dashboard password can see the answers on the dashboard.
+- Each person's group was a coin flip, so Group A and Group B can end up somewhat different sizes. Every person still rated both labels, so the paired comparison isn't affected much.
+- The answers pass through Google Forms and are stored in a Google Sheet in my own Google Drive. Only I can open it.
+- Anyone with the survey link could, in theory, send made-up answers straight to the form. The dashboard skips anything that isn't shaped like a real save, but it can't spot a fake that looks real.
 
 ---
 
@@ -190,7 +188,7 @@ npm test
 ```
 
 It runs:
-- `tests/code.test.js`: `Code.gs` on fake Google services (pairs, `seq` order, finished stays finished, protected columns, dashboard password).
-- `tests/load.test.js`: 100 people at once, v1 vs v2 save counts.
-- `tests/survey.test.js`: a headless browser clicks through the real survey (Back, Edit, reload, quit, submit, already-taken, `?reset`) and checks every tracked number.
-- `tests/dashboard.test.js`: the dashboard with demo and live data, both CSVs, the t-test against worked examples, and screenshots.
+- `tests/forms-data.test.js`: turning the Sheet's rows into one row per person (newest save wins, finished stays finished, junk rows skipped).
+- `tests/load.test.js`: 100 people at once, v1 vs v2 save counts, and every person rebuilt correctly from the CSV.
+- `tests/survey.test.js`: a headless browser clicks through the real survey (Back, Edit, reload, quit, submit, no internet, already-taken, `?reset`) and checks every tracked number. Saves go to a fake copy of the form, never the real one.
+- `tests/dashboard.test.js`: the dashboard with demo data and a Sheet CSV, both CSV downloads, the t-test against examples worked by hand, and screenshots.

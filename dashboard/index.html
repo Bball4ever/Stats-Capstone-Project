@@ -140,15 +140,10 @@
 <div class="wrap" id="root"></div>
 <div id="tip" role="tooltip"></div>
 
+<script src="forms-data.js"></script>
 <script>
-/* ===================== SETTINGS ===================== */
-// The same Google Apps Script web app URL that's in the survey's index.html.
-// It should start with https://script.google.com/ and end with /exec
-const SCRIPT_URL = "PASTE_YOUR_SCRIPT_URL_HERE";
-/* ==================================================== */
-
-const LIVE_OK = /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(SCRIPT_URL);
-const KEY_STORE = "qrs_dashboard_key";
+// Your data comes from a CSV you download from your Google Sheet. It's read right
+// here in the browser: this page never sends it anywhere and doesn't keep a copy.
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -166,14 +161,8 @@ const TYPES = ["Joke", "Short story", "Poem", "Product review"];
 const AI_USE_OPTIONS = ["Never", "A few times a month or less", "About once a week", "A few times a week", "Every day"];
 const AI_USE_SHORT = ["Never", "≤ Monthly", "Weekly", "Few/week", "Daily"]; // short names for the chart axis
 const AGE_OPTIONS = ["Under 18", "18 to 24", "25 to 34", "35 to 49", "50 to 64", "65 or older", "Prefer not to say"];
-const ITEM_FIELDS = ["label", "rating", "first_rating", "changes", "secs", "visits", "position"];
-const BASE_FIELDS = [
-  "id", "group", "pair", "status", "started_at", "last_update", "finished_at",
-  "total_secs", "furthest_reached", "last_screen", "item_order",
-  "back_count", "back_secs", "review_secs", "review_edits", "ai_use", "age_range"
-];
-// Same columns, same order, as the Google Sheet (and Code.gs).
-const HEADERS = BASE_FIELDS.concat(...ITEMS.map((it) => ITEM_FIELDS.map((f) => it.key + "_" + f)), ["seq"]);
+// Same columns, same order, as the v1 Google Sheet (defined in forms-data.js).
+const HEADERS = FormsData.HEADERS;
 const LONG_HEADERS = ["id", "group", "piece", "type", "label", "rating", "first_rating", "changes", "secs", "visits", "position"];
 const STEPS = ["Piece 1", "Piece 2", "Piece 3", "Piece 4", "Piece 5", "Piece 6", "Piece 7", "Piece 8", "About you", "Review", "Submitted"];
 
@@ -186,9 +175,6 @@ let sortCol = "started_at", sortDir = 1;
 
 /* ===================== small helpers ===================== */
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
-function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-function drop(k) { try { localStorage.removeItem(k); } catch (e) {} }
 function num(v) { if (v === "" || v === null || v === undefined) return null; const n = Number(v); return isFinite(n) ? n : null; }
 function fmt(n, d) { if (n === null || n === undefined || !isFinite(n)) return "–"; return Number(n).toFixed(d === undefined ? 2 : d); }
 function pct(a, b) { return b ? Math.round((a / b) * 100) + "%" : "–"; }
@@ -358,11 +344,9 @@ function demoRows(seed) {
   const nowMs = Date.now();
   const rows = [];
   const N = 64;
-  let first = "A";
   for (let n = 0; n < N; n++) {
-    let group;
-    if (n % 2 === 0) { group = rand() < 0.5 ? "A" : "B"; first = group; } else group = first === "A" ? "B" : "A";
-    const pair = Math.floor(n / 2) + 1;
+    const group = rand() < 0.5 ? "A" : "B"; // a coin flip, like the real survey
+    const pair = "";
     const startMs = nowMs - (3 * 24 * 3600e3) * (1 - n / N) - rand() * 600e3;
     const aiUse = pick(AI_USE_OPTIONS, [8, 18, 22, 28, 24]);
     const aiIdx = AI_USE_OPTIONS.indexOf(aiUse);
@@ -418,13 +402,17 @@ function demoRows(seed) {
 }
 
 /* ===================== loading ===================== */
-async function loadLive(key) {
-  if (!LIVE_OK) throw new Error("The script link in dashboard/index.html isn't set up yet.");
-  // The password only ever goes to your own Apps Script (script.google.com), nowhere else.
-  const r = await fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify({ action: "data", key }) });
-  const j = await r.json();
-  if (!j.ok) { const e = new Error(j.error || "Couldn't load the data."); e.badKey = j.error === "wrong password"; throw e; }
-  setData("live", j.headers || HEADERS, j.rows || [], Date.now());
+// Reads the CSV you downloaded from your Google Sheet (File > Download > Comma-separated values).
+async function loadFile(file) {
+  if (!file) return;
+  const text = await file.text();
+  const r = FormsData.fromCSV(text);
+  if (r.error) throw new Error(r.error);
+  if (!r.saves) throw new Error("That file doesn't have any survey answers in it. Make sure it's the CSV from the Sheet linked to your form.");
+  setData("file", HEADERS, r.rows, Date.now());
+  D.fileName = file.name;
+  D.saves = r.saves;
+  D.ignored = r.ignored;
 }
 
 function loadDemo() {
@@ -432,49 +420,44 @@ function loadDemo() {
   setData("demo", HEADERS, d.rows, d.nowMs);
 }
 
-async function refresh() {
-  const btn = document.getElementById("refresh");
-  if (btn) { btn.disabled = true; btn.textContent = "Loading…"; }
-  try {
-    if (D.source === "demo") loadDemo(); else await loadLive(load(KEY_STORE));
-    renderDash();
-  } catch (e) {
-    if (e.badKey) { drop(KEY_STORE); D = null; return renderKey(e.message); }
-    if (btn) { btn.disabled = false; btn.textContent = "Refresh"; }
-    document.getElementById("loadErr").textContent = "Couldn't refresh: " + e.message;
-  }
+function filePicker(id, label, cls) {
+  return `<label class="btn ${cls || ""}" for="${id}" tabindex="0">${label}</label>
+    <input type="file" id="${id}" accept=".csv,text/csv" style="display:none">`;
+}
+function wireFilePicker(id, errId) {
+  const input = document.getElementById(id);
+  const label = document.querySelector(`label[for="${id}"]`);
+  label.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } };
+  input.onchange = async () => {
+    try { await loadFile(input.files[0]); renderDash(); }
+    catch (e) { document.getElementById(errId).textContent = e.message; }
+    input.value = "";
+  };
 }
 
-/* ===================== key screen ===================== */
-function renderKey(msg) {
+/* ===================== start screen ===================== */
+function renderStart(msg) {
   root.innerHTML = `
     <div class="card key-card">
       <h1>Survey dashboard</h1>
-      <p class="muted">Type your dashboard password. You got it when you ran <code>setup()</code> in Apps Script.
-      It's saved on this device only, and it's only ever sent to your own Google Apps Script.</p>
-      ${LIVE_OK ? "" : `<div class="banner">The script link isn't set up in this page yet, so only demo data works.</div>`}
-      <form id="keyForm" class="row" autocomplete="off">
-        <input type="password" id="key" placeholder="Dashboard password" aria-label="Dashboard password" ${LIVE_OK ? "" : "disabled"}>
-        <button class="btn" id="open" type="submit" ${LIVE_OK ? "" : "disabled"}>Open</button>
-      </form>
-      <p class="error" id="keyErr" style="margin-top:10px">${esc(msg || "")}</p>
+      <p>To see your answers:</p>
+      <ol class="muted" style="padding-left:20px;margin:0 0 14px">
+        <li>Open the Google Sheet linked to your survey form.</li>
+        <li>Click <strong>File &gt; Download &gt; Comma-separated values (.csv)</strong>.</li>
+        <li>Click <strong>Open CSV</strong> below and pick the file you just downloaded.</li>
+      </ol>
+      <div class="row">${filePicker("file", "Open CSV")}</div>
+      <p class="error" id="fileErr" style="margin-top:10px">${esc(msg || "")}</p>
+      <p class="muted small">The file is read right here on this device. This page never uploads it anywhere and doesn't keep a copy.</p>
       <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
       <p class="muted">Just want to look around? Demo data is made up, but it looks like real responses.</p>
       <button class="btn ghost" id="demo" type="button">Use demo data</button>
     </div>`;
-  document.getElementById("keyForm").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const key = document.getElementById("key").value.trim();
-    if (!key) return;
-    const b = document.getElementById("open");
-    b.disabled = true; b.textContent = "Checking…";
-    try { await loadLive(key); save(KEY_STORE, key); renderDash(); }
-    catch (e) { b.disabled = false; b.textContent = "Open"; document.getElementById("keyErr").textContent = e.message; }
-  };
+  wireFilePicker("file", "fileErr");
   document.getElementById("demo").onclick = () => { loadDemo(); renderDash(); };
 }
 
-function forgetKey() { drop(KEY_STORE); D = null; renderKey(""); }
+function closeData() { D = null; renderStart(""); }
 
 /* ===================== SVG chart helpers ===================== */
 function niceTicks(lo, hi, count) {
@@ -696,16 +679,14 @@ function chartBack(people) {
 function countsSection() {
   const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
   const quit = notFin.filter((p) => p.quiet).length;
-  const pairs = new Set(all.map((p) => p.pair).filter((v) => v !== null));
-  const bothDone = [...pairs].filter((pr) => fin.filter((p) => p.pair === pr).length === 2).length;
   const tile = (n, l) => `<div class="tile"><div class="n">${n}</div><div class="l">${l}</div></div>`;
-  return `<section class="card" id="counts"><h2>Live counts</h2><div class="tiles">
+  return `<section class="card" id="counts"><h2>Counts</h2><div class="tiles">
     ${tile(all.length, "started")}
     ${tile(fin.length, "finished")}
     ${tile(notFin.length, `not finished<br>(${notFin.length - quit} still going, ${quit} likely quit)`)}
     ${tile(pct(fin.length, all.length), "completion rate")}
     ${tile(fin.filter((p) => p.group === "A").length + " / " + fin.filter((p) => p.group === "B").length, "finished in Group A / Group B")}
-    ${tile(pairs.size, `pairs handed out<br>(${bothDone} with both people finished)`)}
+    ${tile(all.filter((p) => p.group === "A").length + " / " + all.filter((p) => p.group === "B").length, "started in Group A / Group B<br>(a coin flip for each person)")}
   </div><p class="muted small" style="margin:10px 0 0">“Likely quit” = not finished and no update for ${QUIET_MINS}+ minutes. These counts always include everyone.</p></section>`;
 }
 
@@ -797,7 +778,7 @@ function checkSection() {
       <p>${verdict}</p>
       <h3>Conditions</h3>
       <ul class="cond">
-        <li><strong>Random:</strong> the label each person saw on each piece was assigned at random (coin flip within each pair). ✔︎ Note: the people themselves weren't a random sample, so results only describe people like the ones who took it.</li>
+        <li><strong>Random:</strong> the label each person saw on each piece was assigned at random (a coin flip decided each person's group, and the groups see opposite labels). ✔︎ Note: the people themselves weren't a random sample, so results only describe people like the ones who took it.</li>
         <li><strong>Normal / large sample:</strong> n = ${r.n}. ${r.n >= 30 ? "That's 30 or more, so the Central Limit Theorem says the sampling distribution of x̄ is about normal. ✔︎" : "That's under 30, so look at the dot plot of differences: it should have no strong skew and no outliers."}
           The differences have skewness ${fmt(sk)} (${Math.abs(sk) < 1 ? "not strongly skewed" : "fairly skewed"}) and ${outs.length} outlier${outs.length === 1 ? "" : "s"} by the 1.5 × IQR rule${outs.length ? " (" + outs.map((o) => fmt(o)).join(", ") + ")" : ""}.</li>
         <li><strong>Independent:</strong> each person counts once and their answers don't depend on anyone else's. The survey blocks retakes on the same device (but not on a different device). n = ${r.n} is less than 10% of all the people who could have taken it. ✔︎</li>
@@ -814,20 +795,20 @@ function renderDash() {
     ${D.source === "demo" ? `<div class="banner"><strong>Demo data:</strong> these responses are made up so you can preview the dashboard.</div>` : ""}
     <div class="top">
       <div><h1>Survey dashboard</h1>
-        <div class="muted small">${D.source === "demo" ? "Demo data" : "Live data from your Google Sheet"} · last loaded <span id="loaded">${esc(D.loadedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }))}</span></div>
+        <div class="muted small">${D.source === "demo" ? "Demo data" : `From <strong>${esc(D.fileName)}</strong> (${D.saves} saves${D.ignored ? `, ${D.ignored} other rows skipped` : ""})`} · loaded <span id="loaded">${esc(D.loadedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }))}</span></div>
         <div class="error small" id="loadErr"></div></div>
       <div class="row">
         <div class="seg" role="group" aria-label="Who to include">
           <button id="fFin" aria-pressed="${!filterAll}">Finished only</button><button id="fAll" aria-pressed="${filterAll}">Everyone</button>
         </div>
-        <button class="btn" id="refresh">Refresh</button>
-        <button class="btn ghost" id="forget">${D.source === "demo" ? "Exit demo" : "Forget password"}</button>
+        ${filePicker("newFile", D.source === "demo" ? "Open CSV" : "Open newer CSV")}
+        <button class="btn ghost" id="close">${D.source === "demo" ? "Exit demo" : "Close"}</button>
       </div>
     </div>
     ${countsSection()}${quitSection()}${graphsSection()}${tableSection()}${checkSection()}`;
   if (open) document.getElementById("check").open = true;
-  document.getElementById("refresh").onclick = refresh;
-  document.getElementById("forget").onclick = forgetKey;
+  wireFilePicker("newFile", "loadErr");
+  document.getElementById("close").onclick = closeData;
   document.getElementById("fFin").onclick = () => { filterAll = false; renderDash(); };
   document.getElementById("fAll").onclick = () => { filterAll = true; renderDash(); };
   document.querySelectorAll("#people th").forEach((th) => {
@@ -885,15 +866,7 @@ document.addEventListener("pointerdown", (e) => {
 window.addEventListener("scroll", () => { tip.style.display = "none"; }, { passive: true });
 
 /* ===================== boot ===================== */
-(async function boot() {
-  const key = load(KEY_STORE);
-  if (key && LIVE_OK) {
-    root.innerHTML = `<div class="card key-card"><p class="muted">Loading…</p></div>`;
-    try { await loadLive(key); return renderDash(); }
-    catch (e) { if (e.badKey) drop(KEY_STORE); return renderKey(e.message); }
-  }
-  renderKey("");
-})();
+renderStart("");
 </script>
 </body>
 </html>
