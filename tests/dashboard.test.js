@@ -338,7 +338,14 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
     "sig: AI label trend: ✓ Statistically significant (p < 0.001): unlikely to be just luck. But it's association, not cause and effect",
     "sig: Person label trend: ✓ Statistically significant (p < 0.001): unlikely to be just luck. But it's association, not cause and effect"
   ]);
-  assert.deepEqual(await badges("c-group"), ["luck: Group A: ✗ Not statistically significant (p = 0.500): could be just luck", "none: Group B: Not enough data to test yet"]);
+  assert.deepEqual(await badges("c-group"), ["luck: Group A: ✗ Not statistically significant (p = 0.500): could be just luck"]);
+  // ...and each group, type and piece is marked right on the graph.
+  const marks = (id) => page.$$eval(`#${id} svg text.mark`, (ts) => ts.map((x) => x.textContent));
+  assert.deepEqual(await marks("c-group"), ["✗ p = 0.500", "–"]);
+  assert.equal((await marks("c-piece")).length, 8);
+  assert.ok((await marks("c-piece")).every((m) => m === "–"), "no piece has 2+ ratings with each label here");
+  assert.equal((await marks("c-type")).length, 4);
+  assert.deepEqual(await marks("c-age"), ["–", "✗", "–", "–", "–", "–", "–"]);
   assert.deepEqual(await badges("c-back"), ["none: No test here: this graph just describes what people did"]);
   // 4. Groups. A: -0.5 and 0 -> mean -0.25, SD 0.35, SE 0.25, CI -0.25 ± 12.706 x 0.25, t = -1, p = 0.5, d = -0.25/0.354 = -0.71. B: only 6.
   assert.deepEqual(await nums("c-group"), [

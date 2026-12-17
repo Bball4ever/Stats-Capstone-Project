@@ -177,7 +177,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.5"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.6"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -615,6 +615,17 @@ function hWhisker(cy, x, ci, lo, hi, h) {
   return `<g stroke="var(--ink)" stroke-width="1.5"><line x1="${a}" x2="${b}" y1="${cy}" y2="${cy}"/>
     <line x1="${a}" x2="${a}" y1="${cy - k}" y2="${cy + k}"/><line x1="${b}" x2="${b}" y1="${cy - k}" y2="${cy + k}"/></g>`;
 }
+// ✓ / ✗ marks drawn right next to each piece, type, group or answer
+function mark(p) {
+  if (!isFinite(p)) return { sym: "–", col: "var(--muted)", word: "Not enough data to test" };
+  return p < 0.05 ? { sym: "✓", col: "var(--sig)", word: "Statistically significant: unlikely to be just luck" } : { sym: "✗", col: "var(--luck)", word: "Not statistically significant: could be just luck" };
+}
+function markSvg(x, y, p, anchor, withP) {
+  const m = mark(p);
+  return `<text class="mark" x="${x}" y="${y}" text-anchor="${anchor || "middle"}" style="fill:${m.col};font-weight:700"
+    data-tip="${m.word}${isFinite(p) ? " (" + pEq(p) + ")" : ""}">${m.sym}${withP && isFinite(p) ? " " + pEq(p) : ""}</text>`;
+}
+const MARK_KEY = `<p class="muted small mark-key" style="margin:6px 0 0"><span style="color:var(--sig);font-weight:700">✓</span> = statistically significant (unlikely to be just luck) · <span style="color:var(--luck);font-weight:700">✗</span> = not significant (could be just luck) · – = not enough data yet</p>`;
 const diffColor = (m) => (m > 0 ? COLOR.Person : m < 0 ? COLOR.AI : "var(--neutral)");
 
 /* 1. mean rating by label, with each person's average as a dot and a 95% CI */
@@ -681,7 +692,7 @@ function chartByType(people) {
       if (a && b && a.rating !== null && b.rating !== null) diffs[type].push(b.rating - a.rating);
     });
   });
-  const W = 420, H = 270, L = 30, R = 8, T = 12, B = 30;
+  const W = 420, H = 286, L = 30, R = 8, T = 12, B = 46;
   const y = scale(0, 10, H - B, T), band = (W - L - R) / TYPES.length, bw = Math.min(30, band * 0.32);
   let g = yAxis([0, 2, 4, 6, 8, 10], y, L, W - R);
   TYPES.forEach((type, ti) => {
@@ -692,12 +703,13 @@ function chartByType(people) {
       if (c.m !== null) g += `<path d="${barPath(x, y(0), bw, y(c.m))}" fill="${COLOR[lab]}" data-tip="${esc(type)}, ${LABEL_NAME[lab]}: mean ${fmt(c.m)} (95% CI ${ciText(c.ci[0], c.ci[1])}, n = ${c.vals.length} ratings)"/>` +
         whisker(x + bw / 2, y, c.ci, 0, 10, 4);
     });
-    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(type === "Product review" ? "Review" : type === "Short story" ? "Story" : type)}</text>`;
+    g += `<text x="${cx}" y="${H - 24}" text-anchor="middle">${esc(type === "Product review" ? "Review" : type === "Short story" ? "Story" : type)}</text>` +
+      markSvg(cx, H - 6, Stats.pairedT(diffs[type]).p, "middle", true);
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
   return chartCard("c-type", "Mean rating by label, for each type",
     "Every person saw one piece of each type with each label. Black lines are 95% confidence intervals.",
-    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, "Mean rating by label within each type", g) +
+    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, "Mean rating by label within each type", g) + MARK_KEY +
     numsTable(["Type", "Label", ...STAT_HEAD], cells.map((c) => [c.type, LABEL_NAME[c.lab], ...statCells(c.vals)])) +
     numsTable(["Type", ...STAT_HEAD, ...T0_HEAD], TYPES.map((t) => [t, ...statCells(diffs[t]), ...tVs0Cells(diffs[t])]),
       "Show the difference (Person − AI) for each type, with a paired t-test"));
@@ -744,7 +756,7 @@ function chartDiffs(people) {
 function diffDotsChart(id, title, sub, cats, people) {
   const all = cats.flatMap((c) => c.vals);
   const ext = Math.max(2, Math.ceil(Math.max(...all.map(Math.abs), ...cats.map((c) => (isFinite(c.ci[1]) ? Math.max(Math.abs(c.ci[0]), Math.abs(c.ci[1])) : 0)))));
-  const W = 420, H = 270, L = 36, R = 12, T = 12, B = 30;
+  const W = 420, H = 286, L = 36, R = 12, T = 12, B = 46;
   const y = scale(-ext, ext, H - B, T), band = (W - L - R) / cats.length;
   let g = yAxis(niceTicks(-ext, ext, 6), y, L, W - R, (t) => (t > 0 ? "+" : "") + t);
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
@@ -762,9 +774,10 @@ function diffDotsChart(id, title, sub, cats, people) {
           data-tip="${esc(c.name)}: mean difference ${sign(m)} (95% CI ${ciText(c.ci[0], c.ci[1])}), n = ${c.vals.length}"/>
         <text class="val" x="${cx + 22}" y="${y(m) + 4}">${sign(m)}</text>`;
     }
-    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(c.name)} (n = ${c.vals.length})</text>`;
+    g += `<text x="${cx}" y="${H - 24}" text-anchor="middle">${esc(c.name)} (n = ${c.vals.length})</text>` +
+      markSvg(cx, H - 6, Stats.pairedT(c.vals).p, "middle", true);
   });
-  return chartCard(id, title, sub, svg(W, H, title, g) +
+  return chartCard(id, title, sub, svg(W, H, title, g) + MARK_KEY +
     numsTable(["", ...STAT_HEAD, ...T0_HEAD, "Cohen's d"], cats.map((c) => [c.name, ...statCells(c.vals), ...tVs0Cells(c.vals), fmt(cohenD(c.vals))])));
 }
 
@@ -793,14 +806,15 @@ function chartPieces(people) {
     return { it, v, ci: { AI: Stats.ci95(v.AI), Person: Stats.ci95(v.Person) } };
   });
   if (!rows.some((r) => r.v.AI.length || r.v.Person.length)) return chartCard("c-piece", title, "", `<div class="empty">No ratings yet.</div>`);
-  const row = 34, W = 420, L = 104, R = 34, T = 6, B = 28, H = T + B + row * rows.length;
+  const row = 34, W = 420, L = 104, R = 92, T = 6, B = 28, H = T + B + row * rows.length;
   const x = scale(0, 10, L, W - R), bh = 11;
   let g = [0, 2, 4, 6, 8, 10].map((t) => `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--grid)"/>
     <text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t}</text>`).join("");
   rows.forEach((r, i) => {
     const cy = T + row * i + row / 2;
     g += `<text x="${L - 8}" y="${cy - 2}" text-anchor="end" style="fill:var(--ink)">${esc(r.it.name)}</text>
-          <text x="${L - 8}" y="${cy + 11}" text-anchor="end" style="font-size:10px">${esc(r.it.type)}</text>`;
+          <text x="${L - 8}" y="${cy + 11}" text-anchor="end" style="font-size:10px">${esc(r.it.type)}</text>` +
+      markSvg(W - R + 12, cy + 4, Stats.welch(r.v.Person, r.v.AI).p, "start", true);
     ["AI", "Person"].forEach((lab, li) => {
       const vals = r.v[lab];
       if (!vals.length) return;
@@ -813,7 +827,7 @@ function chartPieces(people) {
   g += `<line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - B}" stroke="var(--muted)"/>`;
   return chartCard("c-piece", title,
     "Average rating for each piece when it was labeled AI (top bar) and Person (bottom bar). Each piece got the AI label for one group and the Person label for the other, so the two bars are different people. Black lines are 95% confidence intervals.",
-    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, title, g) +
+    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, title, g) + MARK_KEY +
     numsTable(["Piece", "Type", "Label", ...STAT_HEAD], rows.flatMap((r) => ["AI", "Person"].map((lab) => [r.it.name, r.it.type, LABEL_NAME[lab], ...statCells(r.v[lab])]))) +
     numsTable(["Piece", ...WELCH_HEAD], rows.map((r) => welchCells(r.v.Person, r.v.AI, r.it.name)),
       "Show the difference (Person − AI) for each piece, with a two-sample t-test"));
@@ -859,7 +873,7 @@ function diffByChoice(id, title, sub, options, short, get, people, emptyMsg) {
   // The axis fits the people's own differences; a tiny group's huge error bar is cut off at the edge.
   const ext = Math.max(1, ...lv.flatMap((l) => l.vals.map(Math.abs))) * 1.1;
   const cut = lv.some((l) => isFinite(l.ci[0]) && (l.ci[0] < -ext || l.ci[1] > ext));
-  const W = 420, H = 286, L = 36, R = 8, T = 14, B = 58;
+  const W = 420, H = 304, L = 36, R = 8, T = 14, B = 76;
   const y = scale(-ext, ext, H - B, T), band = (W - L - R) / lv.length, bw = Math.min(44, band * 0.6);
   let g = yAxis(niceTicks(-ext, ext, 6), y, L, W - R, (t) => (t > 0 ? "+" : "") + t);
   lv.forEach((l, i) => {
@@ -869,11 +883,12 @@ function diffByChoice(id, title, sub, options, short, get, people, emptyMsg) {
       g += whisker(cx, y, l.ci, -ext, ext, 5) +
         `<text class="val" x="${cx}" y="${H - B + 46}" text-anchor="middle">${sign(l.m)}</text>`;
     }
+    g += markSvg(cx, H - B + 66, Stats.pairedT(l.vals).p, "middle", false).replace("font-weight:700", "font-weight:700;font-size:16px");
     g += `<text x="${cx}" y="${H - B + 16}" text-anchor="middle">${esc(l.short)}</text>
           <text x="${cx}" y="${H - B + 31}" text-anchor="middle">n = ${l.vals.length}</text>`;
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
-  return chartCard(id, title, sub, svg(W, H, title, g) +
+  return chartCard(id, title, sub, svg(W, H, title, g) + MARK_KEY +
     (cut ? `<p class="muted small" style="margin:6px 0 0">Some error bars run past the edge of the graph because those groups have very few people. The full intervals are in the table.</p>` : "") +
     numsTable(["Answer", ...STAT_HEAD, ...T0_HEAD], lv.map((l) => [l.o, ...statCells(l.vals), ...tVs0Cells(l.vals)])));
 }
@@ -1113,18 +1128,19 @@ function vTest(p, n, o) {
   if (p < 0.05) return pill("sig", pre + `✓ Statistically significant (${pEq(p)}): unlikely to be just luck` + (o.assoc ? `. But it's association, not cause and effect` : ""));
   return pill("luck", pre + `✗ Not statistically significant (${pEq(p)}): could be just luck`);
 }
-function vMany(rows, what) { // rows: [{name, p}]
+function vMany(rows, what) { // rows: [{name, p}]; each one is also marked ✓ or ✗ on the graph itself
   const ok = rows.filter((r) => isFinite(r.p));
   if (!ok.length) return pill("none", "Not enough data to test yet");
+  if (ok.length === 1) return vTest(ok[0].p, 2, { prefix: ok[0].name });
   const sig = ok.filter((r) => r.p < 0.05);
-  if (sig.length) return pill("sig", `✓ Statistically significant for ${sig.map((r) => `${r.name} (${pEq(r.p)})`).join(", ")}. With ${ok.length} tests, one could still be luck`);
-  return pill("luck", `✗ None of the ${ok.length} ${what} is statistically significant on its own: could be just luck`);
+  if (sig.length) return pill("sig", `✓ ${sig.length} of ${ok.length} ${what} ${sig.length === 1 ? "is" : "are"} statistically significant (marked ✓ on the graph). With ${ok.length} tests, one could still be luck`);
+  return pill("luck", `✗ None of the ${ok.length} ${what} is statistically significant on its own: could be just luck (each is marked on the graph)`);
 }
 const vNoTest = () => pill("none", "No test here: this graph just describes what people did");
 const labelDiffT = (ps) => Stats.pairedT(both(ps).map((p) => p.diff));
 const V = {
   label: (ps) => { const t = labelDiffT(ps); return vTest(t.p, t.n); },
-  group: (ps) => ["A", "B"].map((g) => { const t = Stats.pairedT(both(ps).filter((p) => p.group === g).map((p) => p.diff)); return vTest(t.p, t.n, { prefix: "Group " + g }); }).join(""),
+  group: (ps) => vMany(["A", "B"].map((g) => ({ name: "Group " + g, p: Stats.pairedT(both(ps).filter((p) => p.group === g).map((p) => p.diff)).p })), "groups"),
   type: (ps) => vMany(TYPES.map((type) => {
     const d = [];
     ps.forEach((p) => {
