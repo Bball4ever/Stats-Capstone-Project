@@ -152,7 +152,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.3"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.3.1"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -616,10 +616,26 @@ function chartByLabel(people) {
       <text class="val" x="${cx + 22}" y="${y(gr.m) + 4}">${fmt(gr.m)}</text>
       <text x="${cx}" y="${H - 8}" text-anchor="middle">${LABEL_NAME[gr.lab]}</text>`;
   });
+  // The difference between the two means, drawn as a bracket between the bars.
+  const [ga, gp] = groups, gap = gp.m - ga.m, mid = L + band;
+  const diffs = people.filter((p) => p.diff !== null).map((p) => p.diff), pt = Stats.pairedT(diffs);
+  let note = "";
+  if (gp.vals.length && isFinite(gap)) {
+    const ya = y(ga.m), yp = y(gp.m), top = Math.min(ya, yp), col = diffColor(gap);
+    const tip = `Difference (Person − AI): ${sign(gap)} points` + (isFinite(pt.lo) ? ` (95% CI ${ciText(pt.lo, pt.hi)}, p = ${pText(pt.p)})` : "");
+    g += `<line x1="${L + band / 2 + 16}" x2="${mid}" y1="${ya}" y2="${ya}" stroke="var(--muted)" stroke-dasharray="3 3"/>
+      <line x1="${mid}" x2="${L + band * 1.5 - 16}" y1="${yp}" y2="${yp}" stroke="var(--muted)" stroke-dasharray="3 3"/>
+      <line x1="${mid}" x2="${mid}" y1="${ya}" y2="${yp}" stroke="${col}" stroke-width="3"/>
+      <line x1="${mid}" x2="${mid}" y1="${ya}" y2="${yp}" stroke="transparent" stroke-width="14" data-tip="${esc(tip)}"/>
+      <text class="val" x="${mid}" y="${top - 10}" text-anchor="middle" style="fill:${col}" data-tip="${esc(tip)}">difference ${sign(gap)}</text>`;
+    note = `<p class="muted small" style="margin:6px 0 0"><strong>Difference (Person − AI): ${sign(gap)} points.</strong>` +
+      (isFinite(pt.lo) ? ` 95% CI ${ciText(pt.lo, pt.hi)}, paired t-test p = ${pText(pt.p)}, n = ${pt.n} people.` : "") +
+      ` ${gap > 0 ? "People rated the “Person” pieces higher." : gap < 0 ? "People rated the “AI” pieces higher." : "No difference."}</p>`;
+  }
   return chartCard("c-label", "Mean rating by label",
-    "Each dot is one person's average rating for the 4 pieces with that label. The bar is the mean; the black line is its 95% confidence interval. The test of whether the two are really different is in “Check your work”.",
-    svg(W, H, "Mean rating by label", g) +
-    numsTable(["Label", ...STAT_HEAD], groups.map((gr) => [LABEL_NAME[gr.lab], ...statCells(gr.vals)])));
+    "Each dot is one person's average rating for the 4 pieces with that label. The bar is the mean; the black line is its 95% confidence interval. The colored line in the middle is the difference between the two means (more in “Check your work”).",
+    svg(W, H, "Mean rating by label", g) + note +
+    numsTable(["", ...STAT_HEAD], groups.map((gr) => [LABEL_NAME[gr.lab], ...statCells(gr.vals)]).concat([["Difference (Person − AI)", ...statCells(diffs)]])));
 }
 
 /* 2. mean rating by label within each type: grouped bars with 95% CIs */

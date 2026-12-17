@@ -12,6 +12,9 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: difference on the main graph (version 2.3.1)
+- "Mean rating by label" draws the difference between the two means as a colored line labeled "difference +X.XX", with the 95% CI and paired t-test p-value written underneath, and a "Difference (Person − AI)" row in its table.
+
 ### Dashboard: more graphs and full stats (version 2.3)
 - New graphs: **the difference in Group A and in Group B** (with a two-sample t-test comparing them), **each piece by label** (with a two-sample t-test per piece), **rating by position** (1st to 8th piece seen, with a trend line), and **average difference by age**.
 - Every graph's "Show the numbers" now has n, mean, SD, SE, 95% CI, median, min and max. Difference tables add a t-test against 0 (t, df, p-value) and Cohen's d; per-type differences get a paired t-test; trend lines get slope, SE, 95% CI, t, df, p-value, intercept, r and r².

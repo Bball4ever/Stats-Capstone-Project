@@ -304,6 +304,12 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
   assert.deepEqual(fit.map((r) => [r[0], r[1], r[2], r[9], r[10]]), [["AI label", "12", "0.500", "1.00", "1.00"], ["Person label", "12", "0.500", "1.00", "1.00"]]);
   assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, p = < 0\.001, n = 12\)/);
   assert.equal(await page.locator("#c-timerating svg circle[data-tip]").count(), 24);
+  // Mean rating by label shows the difference. AI means 6.75, 5, 3 -> 4.92; Person means 6.25, 5, 9 -> 6.75; difference +1.83
+  // (the same as the paired differences -0.5, 0, 6 from above, with t = 0.88, df = 2, p = 0.473).
+  assert.equal(await page.textContent("#c-label p.small"),
+    "Difference (Person − AI): +1.83 points. 95% CI -7.15 to 10.82, paired t-test p = 0.473, n = 3 people. People rated the “Person” pieces higher.");
+  assert.match(await page.textContent("#c-label svg"), /difference \+1\.83/);
+  assert.deepEqual((await nums("c-label"))[2], ["Difference (Person − AI)", "3", "1.83", "3.62", "2.09", "-7.15 to 10.82", "0.00", "-0.50", "6.00"]);
   // 4. Groups. A: -0.5 and 0 -> mean -0.25, SD 0.35, SE 0.25, CI -0.25 ± 12.706 x 0.25, t = -1, p = 0.5, d = -0.25/0.354 = -0.71. B: only 6.
   assert.deepEqual(await nums("c-group"), [
     ["Group A", "2", "-0.25", "0.35", "0.25", "-3.43 to 2.93", "-0.25", "-0.50", "0.00", "-1.00", "1", "0.500", "-0.71"],
