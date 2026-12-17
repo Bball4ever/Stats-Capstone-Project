@@ -12,6 +12,11 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Survey: share message on the last screen
+- After the debrief (and on the "already taken" screen) there's a box asking people to send the survey to **2 friends who haven't taken it yet**, with a ready-made message and a **Copy message** button.
+- The message says it's for a friend's stats project, has the plain survey link, and asks the next person to pass it on without saying what it's about. It never mentions AI or labels.
+- The debrief text itself is unchanged.
+
 ### Survey: bigger, brighter labels
 - The "Written by AI" / "Written by a person" label is now a big colored banner above each piece (blue with a 🤖 for AI, orange with a 🧑 for a person), with a matching colored bar beside the text and a short pop-in when each piece appears. The review page shows the labels in the same colors.
 - Both labels are exactly the same size, shape and style, so the only differences between them are the words, the icon and the color. Blue and orange were picked because they're equally bright, don't mean "good" or "bad" the way green and red do, and are easy to tell apart for colorblind people.

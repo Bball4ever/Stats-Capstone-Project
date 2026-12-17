@@ -45,7 +45,7 @@ async function person(form, opts) {
     async edit(pos) { await page.click(`[data-edit="${pos}"]`); },
     editAbout: () => page.click("#editAbout"),
     async about(ai, age) { await page.check(`input[name="ai_use"][value="${ai}"]`); await page.check(`input[name="age_range"][value="${age}"]`); },
-    async submit() { await page.click("#submit"); await page.waitForSelector("text=Thanks, you're done!"); },
+    async submit() { await page.click("#submit"); await page.waitForSelector("text=Thanks, you're done!"); await page.waitForSelector("#shareText"); },
     hide: () => page.evaluate(() => window.__setHidden(true)),
     show: () => page.evaluate(() => window.__setHidden(false)),
     step: () => page.textContent(".meta span"),
@@ -139,6 +139,17 @@ test("full run with Back, Edit, a hidden tab and Submit: every tracked number is
   // Already-taken screen, then ?reset lets the same device take it again.
   await p.open();
   assert.equal(await p.page.textContent("h2"), "You've already taken this survey");
+  // The share box: the plain link (no ?reset), the "friend's stats project" wording,
+  // nothing that gives the experiment away, and a working Copy button.
+  const msg = await p.page.inputValue("#shareText");
+  assert.ok(msg.includes(SITE + "\n"), "message has the plain survey link");
+  assert.match(msg, /friend's stats project/);
+  assert.match(msg, /2 friends who haven't taken it yet/);
+  assert.doesNotMatch(msg, /\bAI\b|label|reset/i);
+  await p.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: SITE });
+  await p.page.click("#copyShare");
+  await p.page.waitForSelector("text=Copied! Now paste it into a text.");
+  assert.equal(await p.page.evaluate(() => navigator.clipboard.readText()), msg);
   await p.open("?reset");
   assert.equal(new URL(p.page.url()).search, "", "?reset is removed from the address bar");
   assert.equal(await p.page.textContent("h1"), "Quick Rating Survey");
