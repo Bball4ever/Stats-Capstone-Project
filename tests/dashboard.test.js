@@ -302,7 +302,7 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
   // 3. Time vs rating: 12 AI and 12 Person dots, each line exactly 0.5 points per second, r = 1.
   const fit = await nums("c-timerating");
   assert.deepEqual(fit.map((r) => [r[0], r[1], r[2], r[9], r[10]]), [["AI label", "12", "0.500", "1.00", "1.00"], ["Person label", "12", "0.500", "1.00", "1.00"]]);
-  assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, p = < 0\.001, n = 12\)/);
+  assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, p < 0\.001, n = 12\)/);
   assert.equal(await page.locator("#c-timerating svg circle[data-tip]").count(), 24);
   // Mean rating by label shows the difference. AI means 6.75, 5, 3 -> 4.92; Person means 6.25, 5, 9 -> 6.75; difference +1.83
   // (the same as the paired differences -0.5, 0, 6 from above, with t = 0.88, df = 2, p = 0.473).
@@ -310,6 +310,23 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
     "Difference (Person − AI): +1.83 points. 95% CI -7.15 to 10.82, paired t-test p = 0.473, n = 3 people. People rated the “Person” pieces higher.");
   assert.match(await page.textContent("#c-label svg"), /difference \+1\.83/);
   assert.deepEqual((await nums("c-label"))[2], ["Difference (Person − AI)", "3", "1.83", "3.62", "2.09", "-7.15 to 10.82", "0.00", "-0.50", "6.00"]);
+  // "What does this mean?" is under every graph, and reads the numbers correctly.
+  const explain = (id) => page.$eval(`#${id} details.explain`, (d) => d.textContent);
+  for (const id of ["c-label", "c-diff", "c-group", "c-type", "c-piece", "c-position", "c-aiuse", "c-age", "c-secs", "c-back", "c-changes", "c-backdiff", "c-timerating"]) {
+    assert.match(await explain(id), /^What does this mean\?/, id + " has an explanation");
+  }
+  const lab = await explain("c-label");
+  assert.match(lab, /averaged 6\.75 and pieces labeled “Written by AI” averaged 4\.92, a difference of \+1\.83 points, in favor of the “Person” label/);
+  assert.match(lab, /Not statistically significant \(p = 0\.473, which is 0\.05 or more\)/);
+  assert.match(lab, /between -7\.15 and 10\.82 points\. That range includes 0/);
+  assert.match(lab, /only 3 people, which is very small/);
+  // A perfect straight line is significant, but only association.
+  const tr = await explain("c-timerating");
+  assert.match(tr, /AI label: every 10 extra seconds goes with a change of \+5\.00 points in the rating: a strong relationship \(r = 1\.00; the line explains 100%/);
+  assert.match(tr, /Statistically significant \(p < 0\.001\): the rating really did tend to rise as time spent went up/);
+  assert.match(tr, /association, not causation/);
+  assert.match(await explain("c-changes"), /only 3 ratings changed in total/);
+  assert.match(await explain("c-group"), /Only one group|They point different ways|They agree/);
   // 4. Groups. A: -0.5 and 0 -> mean -0.25, SD 0.35, SE 0.25, CI -0.25 ± 12.706 x 0.25, t = -1, p = 0.5, d = -0.25/0.354 = -0.71. B: only 6.
   assert.deepEqual(await nums("c-group"), [
     ["Group A", "2", "-0.25", "0.35", "0.25", "-3.43 to 2.93", "-0.25", "-0.50", "0.00", "-1.00", "1", "0.500", "-0.71"],

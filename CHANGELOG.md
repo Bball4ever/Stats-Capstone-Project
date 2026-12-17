@@ -12,6 +12,9 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: "What does this mean?" under every graph (version 2.4)
+- Each graph has a **What does this mean?** box right under it, written from the data each time: what the graph shows in plain words, whether it's statistically significant (and what that does and doesn't mean), the 95% confidence interval, effect size, and warnings about small groups, running many tests at once, and association vs. causation.
+
 ### Dashboard: difference on the main graph (version 2.3.1)
 - "Mean rating by label" draws the difference between the two means as a colored line labeled "difference +X.XX", with the 95% CI and paired t-test p-value written underneath, and a "Difference (Person − AI)" row in its table.
 

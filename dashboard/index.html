@@ -110,6 +110,11 @@
   details.nums table { margin-top: 6px; }
   details.nums .tscroll { overflow-x: auto; }
   details.nums td, details.nums th { white-space: nowrap; }
+  details.explain { margin-top: 10px; }
+  details.explain > summary { font-weight: 700; font-size: 0.95rem; cursor: pointer; color: var(--accent); }
+  .explain-body { margin-top: 8px; padding: 10px 12px; background: var(--grid); border-radius: 10px; font-size: 0.92rem; line-height: 1.5; }
+  .explain-body p { margin: 0 0 8px; }
+  .explain-body p:last-child { margin-bottom: 0; }
   .glossary dt { font-weight: 700; margin-top: 8px; }
   .glossary dd { margin: 2px 0 0 0; }
 
@@ -152,7 +157,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.3.1"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.4"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -928,7 +933,7 @@ function chartBack(people) {
 /* ---- shared helpers for the trend-line graphs ---- */
 function trendText(f, xName, unit) {
   if (!(f.n >= 3) || !isFinite(f.slope)) return "not enough data";
-  return `${sign(f.slope * unit)} points per ${unit === 1 ? "extra " + xName : unit + " extra " + xName} (r = ${fmt(f.r)}, p = ${pText(f.p)}, n = ${f.n})`;
+  return `${sign(f.slope * unit)} points per ${unit === 1 ? "extra " + xName : unit + " extra " + xName} (r = ${fmt(f.r)}, ${pEq(f.p)}, n = ${f.n})`;
 }
 const FIT_HEAD = ["Line", "n", "Slope", "SE of slope", "95% CI for slope", "t", "df", "p-value", "Intercept", "r", "r²"];
 function fitCells(name, f) {
@@ -1043,6 +1048,266 @@ function chartTimeVsRating(people) {
       yMin: 1, yMax: 10, yTicks: [2, 4, 6, 8, 10], jitterY: 8, series: ["AI", "Person"] });
 }
 
+/* ===================== "What does this mean?" under each graph =====================
+   Plain-language readings of each graph, worked out from the data every time it's drawn. */
+function pEq(p) { return !isFinite(p) ? "p = –" : p < 0.001 ? "p < 0.001" : "p = " + fmt(p, 3); }
+function dWord(d) { const a = Math.abs(d); return !isFinite(a) ? "unknown-size" : a < 0.2 ? "very small" : a < 0.5 ? "small" : a < 0.8 ? "medium" : "large"; }
+function rWord(r) { const a = Math.abs(r); return !isFinite(a) ? "no measurable" : a < 0.1 ? "almost no" : a < 0.3 ? "a weak" : a < 0.5 ? "a moderate" : "a strong"; }
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many || (one === "person" ? "people" : one + "s"));
+// The significance sentence. causal: the thing being tested was assigned at random (the label or the order).
+function sigLine(p, n, what, causal) {
+  if (!(n >= 2) || !isFinite(p)) return `<strong>Can't tell yet:</strong> there isn't enough data to test this.`;
+  if (p < 0.05) {
+    return `<strong>Statistically significant</strong> (${pEq(p)}, below 0.05). If there were really no ${what}, results this far from zero would happen less than 5% of the time just by luck, so this is convincing evidence of a real ${what}. ` +
+      (causal ? `Because this was assigned at random, you can say it <em>caused</em> the difference, for people like the ones who took your survey.`
+              : `But this is <strong>association, not causation</strong>: people weren't randomly assigned to this, so something else could explain it.`);
+  }
+  return `<strong>Not statistically significant</strong> (${pEq(p)}, which is 0.05 or more). A result like this could easily happen by luck even if there were no real ${what}, so you can't conclude there is one. ` +
+    (n < 30 ? `That isn't proof there's none, either: a small effect can hide in a small sample.` : `That isn't proof there's none, either: a real effect could be smaller than this many people can detect.`);
+}
+function ciLine(lo, hi, what, unit) {
+  if (!isFinite(lo)) return "";
+  const has0 = lo <= 0 && hi >= 0;
+  return `<strong>95% confidence interval:</strong> the true ${what} is probably between ${fmt(lo)} and ${fmt(hi)} ${unit || "points"}. ` +
+    (has0 ? `That range includes 0, so “no difference” is still believable.` : `That range doesn't include 0, which agrees with the test above.`);
+}
+function smallN(n, what) {
+  if (!(n >= 1)) return "";
+  if (n < 10) return `<strong>Careful:</strong> this is based on only ${plural(n, what || "person", what ? what + "s" : "people")}, which is very small. Results can swing a lot with just one or two more people.`;
+  if (n < 30) return `<strong>Note:</strong> n = ${n}. Under about 30, results are less reliable, and the t-test leans more on the data being roughly bell-shaped.`;
+  return "";
+}
+function manyTests(k) {
+  return `<strong>Many tests at once:</strong> this graph runs ${k} separate tests. Even if the label did nothing, there's a decent chance one of them lands under 0.05 by luck, so a single “significant” one here isn't strong evidence by itself. Trust it more if it matches the overall result.`;
+}
+function explainBox(parts) {
+  const body = parts.filter(Boolean).map((p) => `<p>${p}</p>`).join("");
+  return body ? `<details class="explain"><summary>What does this mean?</summary><div class="explain-body">${body}</div></details>` : "";
+}
+// Puts the explanation right under the graph (above the number tables).
+function withExplain(card, parts) {
+  if (card.includes('class="empty"')) return card;
+  const box = explainBox(parts());
+  const at = card.indexOf('<details class="nums"');
+  return at === -1 ? card.replace(/<\/div>$/, box + "</div>") : card.slice(0, at) + box + card.slice(at);
+}
+const both = (people) => people.filter((p) => p.diff !== null);
+
+function explainLabel(people) {
+  const ps = both(people);
+  if (!ps.length) return [];
+  const d = ps.map((p) => p.diff), t = Stats.pairedT(d);
+  const ai = Stats.mean(ps.map((p) => p.aiMean)), pe = Stats.mean(ps.map((p) => p.personMean)), gap = pe - ai;
+  return [
+    `<strong>What it shows:</strong> on the 1 to 10 scale, pieces labeled “Written by a person” averaged ${fmt(pe)} and pieces labeled “Written by AI” averaged ${fmt(ai)}, a difference of ${sign(gap)} points` +
+      (gap > 0 ? `, in favor of the “Person” label.` : gap < 0 ? `, in favor of the “AI” label.` : `.`) +
+      ` All 8 pieces were really written by AI, so any gap comes from the label, not the writing.`,
+    sigLine(t.p, t.n, "difference between the labels", true),
+    ciLine(t.lo, t.hi, "average difference (Person − AI)"),
+    t.n >= 2 && isFinite(cohenD(d)) ? `<strong>How big is it?</strong> Cohen's d = ${fmt(cohenD(d))}, a ${dWord(cohenD(d))} effect.` : "",
+    smallN(t.n),
+    `This is your main result. It's the same paired t-test as “Check your work” at the bottom.`
+  ];
+}
+
+function explainDiffs(people) {
+  const ps = both(people);
+  if (!ps.length) return [];
+  const d = ps.map((p) => p.diff), t = Stats.pairedT(d), n = d.length;
+  const pos = d.filter((v) => v > 0).length, neg = d.filter((v) => v < 0).length, zero = n - pos - neg;
+  const sk = Stats.skew(d), outs = Stats.outliers(d);
+  return [
+    `<strong>What it shows:</strong> ${plural(pos, "person")} (${pct(pos, n)}) rated the “Person” pieces higher, ${neg} (${pct(neg, n)}) rated the “AI” pieces higher, and ${zero} (${pct(zero, n)}) gave both the same average. The middle person (median) had a difference of ${sign(Stats.quantile(d, 0.5))}; the mean was ${sign(Stats.mean(d))}.`,
+    `<strong>Shape:</strong> ` + (n < 5 ? `too few people to judge the shape.` :
+      `${Math.abs(sk) < 0.5 ? "roughly symmetric" : sk > 0 ? "stretched out to the right (a few people with big positive differences)" : "stretched out to the left (a few people with big negative differences)"}` +
+      (outs.length ? `, with ${plural(outs.length, "possible outlier")} (${outs.map((v) => sign(v)).join(", ")}).` : `, with no outliers.`) +
+      ` ${n >= 30 ? "With 30 or more people, the t-test works fine even if the shape isn't perfect." : "With under 30 people, the t-test assumes the differences are roughly bell-shaped, so a lopsided shape or outliers make the p-value less trustworthy."}`),
+    sigLine(t.p, t.n, "difference between the labels", true),
+    `Even when the average is clearly above (or below) zero, plenty of people can go the other way. The label nudges ratings on average; it doesn't change everyone.`
+  ];
+}
+
+function explainGroups(people) {
+  const ps = both(people);
+  const g = ["A", "B"].map((x) => { const v = ps.filter((p) => p.group === x).map((p) => p.diff); return { x, v, m: v.length ? Stats.mean(v) : NaN, t: Stats.pairedT(v) }; });
+  const [a, b] = g;
+  if (!a.v.length && !b.v.length) return [];
+  const w = Stats.welch(a.v, b.v);
+  const agree = a.v.length && b.v.length && Math.sign(a.m) === Math.sign(b.m) && a.m !== 0;
+  return [
+    `<strong>What it shows:</strong> Group A's average difference was ${a.v.length ? sign(a.m) : "–"} (${pEq(a.t.p)}, n = ${a.v.length}) and Group B's was ${b.v.length ? sign(b.m) : "–"} (${pEq(b.t.p)}, n = ${b.v.length}).`,
+    !(a.v.length && b.v.length) ? `Only one group has answers so far, so they can't be compared yet.` :
+      !agree && !(w.p < 0.05) ? `<strong>They point different ways</strong>, but the gap between the groups isn't statistically significant (see below), so that could just be luck. If it were real, it would mean some pieces are simply better than others. Combining both groups (the main result) cancels that out, which is why the survey uses two groups.` :
+      agree ? `<strong>They agree:</strong> both groups rated whichever pieces had the ${a.m > 0 ? "“Person”" : "“AI”"} label higher. The two groups saw the labels on opposite pieces, so this is good evidence that the label, not the pieces themselves, is what made the difference.`
+            : `<strong>They don't agree.</strong> That usually means some pieces are simply better than others: in one group the better pieces had the “Person” label, and in the other they had the “AI” label. Combining both groups (the main result) cancels that out, which is exactly why the survey uses two groups.`,
+    `<strong>Comparing the two groups:</strong> ` + (isFinite(w.p) ? `the groups' averages differ by ${sign(w.diff)} (two-sample t-test, ${pEq(w.p)}). ` +
+      (w.p < 0.05 ? `That's a statistically significant gap between the groups, so which pieces got which label mattered a lot. Mention this in your write-up as a reason the two-group design was needed.`
+                  : `That's not statistically significant, so there's no strong sign that the effect was different in the two groups.`) : `not enough people in each group to compare yet.`),
+    smallN(Math.min(a.v.length, b.v.length), "person in the smaller group")
+  ];
+}
+
+function explainTypes(people) {
+  const rows = TYPES.map((type) => {
+    const d = [];
+    people.forEach((p) => {
+      const a = p.pieces.find((x) => x.type === type && x.label === "AI"), b = p.pieces.find((x) => x.type === type && x.label === "Person");
+      if (a && b && a.rating !== null && b.rating !== null) d.push(b.rating - a.rating);
+    });
+    return { type, d, m: d.length ? Stats.mean(d) : NaN, t: Stats.pairedT(d) };
+  }).filter((r) => r.d.length);
+  if (!rows.length) return [];
+  const sorted = rows.slice().sort((x, y) => y.m - x.m), sig = rows.filter((r) => r.t.p < 0.05);
+  const name = (t) => (t === "Short story" ? "short stories" : t === "Product review" ? "product reviews" : t.toLowerCase() + "s");
+  return [
+    `<strong>What it shows:</strong> the difference (Person − AI) for each type: ${rows.map((r) => `${name(r.type)} ${sign(r.m)} (${pEq(r.t.p)})`).join(", ")}.`,
+    `The label mattered most for <strong>${name(sorted[0].type)}</strong> (${sign(sorted[0].m)}) and least for <strong>${name(sorted[sorted.length - 1].type)}</strong> (${sign(sorted[sorted.length - 1].m)}).`,
+    sig.length ? `<strong>Statistically significant</strong> (p below 0.05): ${sig.map((r) => name(r.type)).join(", ")}. For these, the label convincingly changed ratings. The others could be luck.`
+               : `<strong>None of the types is statistically significant on its own</strong> (every p is 0.05 or more). Each type only has one piece per label per person, so these tests have less data than the main result.`,
+    manyTests(rows.length),
+    smallN(Math.min(...rows.map((r) => r.d.length)))
+  ];
+}
+
+function explainPieces(people) {
+  const rows = ITEMS.map((it) => {
+    const v = { AI: [], Person: [] };
+    people.forEach((p) => { const x = p.pieces.find((z) => z.key === it.key); if (x && x.rating !== null) v[x.label].push(x.rating); });
+    return { it, w: Stats.welch(v.Person, v.AI), v };
+  }).filter((r) => isFinite(r.w.diff));
+  if (!rows.length) return [`Each piece needs at least 2 ratings with each label before it can be compared.`];
+  const s = rows.slice().sort((x, y) => y.w.diff - x.w.diff), sig = rows.filter((r) => r.w.p < 0.05);
+  const favP = rows.filter((r) => r.w.diff > 0).length;
+  return [
+    `<strong>What it shows:</strong> ${favP} of ${rows.length} pieces scored higher with the “Person” label than with the “AI” label. The biggest gap was <strong>${esc(s[0].it.name)}</strong> (${esc(s[0].it.type.toLowerCase())}, ${sign(s[0].w.diff)})` +
+      (s.length > 1 ? `, and the smallest (or most AI-favored) was <strong>${esc(s[s.length - 1].it.name)}</strong> (${sign(s[s.length - 1].w.diff)}).` : "."),
+    sig.length ? `<strong>Statistically significant</strong> (p below 0.05): ${sig.map((r) => `${esc(r.it.name)} (${sign(r.w.diff)}, ${pEq(r.w.p)})`).join(", ")}.`
+               : `<strong>None of the pieces is statistically significant on its own.</strong> That's expected: each bar comes from only half the people.`,
+    `For each piece, the two bars are <em>different people</em> (Group A vs. Group B), so it uses a two-sample t-test. That's less precise than the main paired test, where each person is compared with themselves.`,
+    manyTests(rows.length),
+    `If most pieces lean the same way, that's a pattern worth pointing out, even when no single piece is significant.`
+  ];
+}
+
+function explainPosition(people) {
+  const pts = [];
+  people.forEach((p) => p.pieces.forEach((x) => { if (x.rating !== null && x.pos >= 1 && x.pos <= 8) pts.push([x.pos, x.rating]); }));
+  if (pts.length < 3) return [];
+  const f = Stats.linreg(pts.map((d) => d[0]), pts.map((d) => d[1]));
+  const first = Stats.mean(pts.filter((d) => d[0] === 1).map((d) => d[1])), last = Stats.mean(pts.filter((d) => d[0] === 8).map((d) => d[1]));
+  return [
+    `<strong>What it shows:</strong> the average rating of the 1st piece people saw was ${fmt(first)}, and of the 8th was ${fmt(last)}. The trend line changes by ${sign(f.slope)} points per position (about ${sign(f.slope * 7)} from first to last).`,
+    f.p < 0.05 ? `<strong>Statistically significant</strong> (${pEq(f.p)}): ratings really did ${f.slope > 0 ? "go up" : "go down"} as people went through the survey${f.slope < 0 ? ", maybe from getting tired or pickier" : ", maybe from warming up"}. The order was random, so this doesn't bias your label result (each label showed up early and late equally often), but it's worth mentioning.`
+               : `<strong>Not statistically significant</strong> (${pEq(f.p)}): no convincing sign that ratings changed as people went on, so people don't seem to have gotten tired or pickier.`,
+    `Because every person got a random order, the position of a piece is randomly assigned, just like the label.`
+  ];
+}
+
+function explainChoice(people, options, get, what, ordered) {
+  const ps = both(people).filter((p) => get(p));
+  if (!ps.length) return [];
+  const lv = options.map((o) => { const v = ps.filter((p) => get(p) === o).map((p) => p.diff); return { o, v, m: v.length ? Stats.mean(v) : NaN }; }).filter((l) => l.v.length);
+  const xs = [], ys = [];
+  ps.forEach((p) => { const i = ordered.indexOf(get(p)); if (i >= 0) { xs.push(i); ys.push(p.diff); } });
+  const f = Stats.linreg(xs, ys), tiny = lv.filter((l) => l.v.length < 5);
+  const hi = lv.slice().sort((a, b) => b.m - a.m)[0];
+  return [
+    `<strong>What it shows:</strong> ${lv.map((l) => `${esc(l.o)}: ${sign(l.m)} (n = ${l.v.length})`).join("; ")}. The biggest difference was in <strong>${esc(hi.o)}</strong>.`,
+    xs.length >= 3 && isFinite(f.slope) ? `<strong>Trend:</strong> going one step up in ${what}, the difference changes by ${sign(f.slope)} points on average (${pEq(f.p)}). ` +
+      (f.p < 0.05 ? `That's statistically significant: ${f.slope < 0 ? `the label mattered <strong>less</strong> for people with more ${what}` : `the label mattered <strong>more</strong> for people with more ${what}`}. This is association, not causation: people weren't assigned their ${what}.`
+                  : `That's not statistically significant, so there's no convincing evidence the label affected some ${what} groups more than others.`) : "",
+    tiny.length ? `<strong>Careful:</strong> ${tiny.map((l) => esc(l.o)).join(", ")} ${tiny.length === 1 ? "has" : "have"} fewer than 5 people, so ${tiny.length === 1 ? "its bar is" : "those bars are"} mostly luck. Don't read much into ${tiny.length === 1 ? "it" : "them"}.` : "",
+    `Each bar's p-value (in the table) only asks whether that one group's difference is above zero. With several groups, one can look significant by luck.`
+  ];
+}
+
+function explainSecs(people) {
+  const ps = people.filter((p) => p.aiSecs !== null && p.personSecs !== null);
+  if (!ps.length) return [];
+  const d = ps.map((p) => p.personSecs - p.aiSecs), t = Stats.pairedT(d);
+  const a = Stats.mean(ps.map((p) => p.aiSecs)), b = Stats.mean(ps.map((p) => p.personSecs));
+  return [
+    `<strong>What it shows:</strong> people spent about ${fmt(a, 1)} seconds per piece on pieces labeled AI and ${fmt(b, 1)} seconds on pieces labeled Person, a difference of ${sign(b - a, 1)} seconds.`,
+    sigLine(t.p, t.n, "difference in reading time between the labels", true),
+    `This matters because it could hint at <em>why</em> ratings differ: if people read “Person” pieces more carefully (or skim “AI” ones), that might be part of how the label changes ratings.`,
+    `Times include any moment the person paused on that screen, so a few long times can pull the mean up; the median in the table is less affected.`
+  ];
+}
+
+function explainBack(people) {
+  if (!people.length) return [];
+  const b = people.map((p) => p.back), any = b.filter((v) => v > 0).length;
+  return [
+    `<strong>What it shows:</strong> ${any} of ${people.length} people (${pct(any, people.length)}) went back at least once. The median was ${fmt(Stats.quantile(b, 0.5), 0)} and the most anyone went back was ${Math.max(...b)}.`,
+    `This graph just describes what people did; it doesn't test anything, so there's no p-value. It matters because going back is how people change ratings, which the next graphs look at.`
+  ];
+}
+
+function explainChanges(people) {
+  const r = ["AI", "Person"].map((lab) => {
+    const d = [];
+    let rated = 0;
+    people.forEach((p) => p.pieces.forEach((x) => {
+      if (x.label !== lab || x.rating === null) return;
+      rated++;
+      if (x.first !== null && (x.changes > 0 || x.first !== x.rating)) d.push(x.rating - x.first);
+    }));
+    return { lab, d, rated };
+  });
+  const [a, b] = r, total = a.d.length + b.d.length;
+  if (!total) return [];
+  const w = Stats.welch(b.d, a.d);
+  const desc = (x) => x.d.length ? `${plural(x.d.length, "rating")} changed (${pct(x.d.length, x.rated)}), going ${x.d.filter((v) => v > 0).length} up and ${x.d.filter((v) => v < 0).length} down, average ${sign(Stats.mean(x.d))}` : "no ratings changed";
+  return [
+    `<strong>What it shows:</strong> with the AI label, ${desc(a)}. With the Person label, ${desc(b)}.`,
+    isFinite(w.p) ? `<strong>Comparing the labels:</strong> the average change was ${sign(w.diff)} points different for “Person” pieces than for “AI” pieces (two-sample t-test, ${pEq(w.p)}). ` +
+      (w.p < 0.05 ? `That's statistically significant: people second-guessed the two labels differently.` : `That's not statistically significant, so there's no convincing sign people second-guessed one label more than the other.`)
+      : `There aren't enough changes with each label to test whether they differ.`,
+    total < 20 ? `<strong>Careful:</strong> only ${plural(total, "rating")} changed in total, which is too few to draw strong conclusions. Treat this as something interesting to mention, not a finding.` : "",
+    `People chose whether to change a rating, so this is association, not causation.`
+  ];
+}
+
+function explainFit(f, xWhat, yWhat) {
+  if (!(f.n >= 3) || !isFinite(f.slope)) return `Not enough data for a trend yet.`;
+  return `a change of ${sign(f.slope)} points in ${yWhat}: ${rWord(f.r)} relationship (r = ${fmt(f.r)}; the line explains ${pct(Math.round(f.r * f.r * 1000), 1000)} of the up-and-down spread). ` +
+    (f.p < 0.05 ? `<strong>Statistically significant</strong> (${pEq(f.p)}): ${yWhat} really did tend to ${f.slope > 0 ? "rise" : "fall"} as ${xWhat} went up.`
+                : `<strong>Not statistically significant</strong> (${pEq(f.p)}): no convincing link between ${xWhat} and ${yWhat}.`);
+}
+
+function explainBackDiff(people) {
+  const ps = both(people);
+  if (ps.length < 2) return [];
+  const f = Stats.linreg(ps.map((p) => p.back), ps.map((p) => p.diff));
+  return [
+    `<strong>What it shows:</strong> each extra time someone went back goes with ${explainFit(f, "going back", "the difference")}`,
+    Math.abs(f.r) < 0.1 ? `In other words: going back basically didn't go with any change in how much the label mattered.` :
+    `In other words: ${f.slope > 0 ? "people who went back more tended to have a bigger gap in favor of “Person”" : f.slope < 0 ? "people who went back more tended to have a smaller gap (less affected by the label)" : "going back didn't go with any change"}${f.p < 0.05 ? "." : ", but the pattern could easily be luck."}`,
+    `This is <strong>association, not causation</strong>: people chose to go back. For example, more careful readers might go back more <em>and</em> react to the label differently.`,
+    smallN(f.n)
+  ];
+}
+
+function explainTimeRating(people) {
+  const fits = ["AI", "Person"].map((lab) => {
+    const xs = [], ys = [];
+    people.forEach((p) => p.pieces.forEach((x) => { if (x.label === lab && x.rating !== null && x.secs !== null && x.visits > 0) { xs.push(x.secs); ys.push(x.rating); } }));
+    return { lab, f: Stats.linreg(xs, ys) };
+  });
+  if (!fits.some((t) => t.f.n >= 3)) return [];
+  const [a, b] = fits;
+  const dir = (f) => (!isFinite(f.slope) ? "–" : f.slope > 0 ? "higher" : "lower");
+  return [
+    `<strong>AI label:</strong> every 10 extra seconds goes with ${explainFit({ ...a.f, slope: a.f.slope * 10 }, "time spent", "the rating")}`,
+    `<strong>Person label:</strong> every 10 extra seconds goes with ${explainFit({ ...b.f, slope: b.f.slope * 10 }, "time spent", "the rating")}`,
+    isFinite(a.f.slope) && isFinite(b.f.slope) ? (dir(a.f) !== dir(b.f)
+      ? `The lines go in <strong>opposite directions</strong>: spending longer went with ${dir(a.f)} ratings for “AI” pieces but ${dir(b.f)} ratings for “Person” pieces. ` +
+        (a.f.p < 0.05 || b.f.p < 0.05 ? `Since at least one line is significant, that's an interesting pattern to mention.` : `But neither line is significant, so this is probably just noise.`)
+      : `Both lines go the same way, so time spent seems to relate to ratings about the same way whatever the label.`) : "",
+    `This is <strong>association, not causation</strong>: people chose how long to spend. Maybe a piece someone liked kept their attention, rather than more time making them like it.`
+  ];
+}
+
 /* ===================== sections ===================== */
 function countsSection() {
   const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
@@ -1085,12 +1350,12 @@ function graphsSection() {
     <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details. Every graph has “Show the numbers” underneath.</p>
     ${glossary()}
     <h3 style="margin-top:18px">The label effect</h3>
-    <div class="charts">${chartByLabel(ps)}${chartDiffs(ps)}${chartGroups(ps)}${chartByType(ps)}${chartPieces(ps)}${chartPosition(ps)}</div>
+    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps))}${withExplain(chartByType(ps), () => explainTypes(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps))}</div>
     <h3 style="margin-top:24px">Who it affected most</h3>
-    <div class="charts">${chartByAiUse(ps)}${chartByAge(ps)}</div>
+    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)))}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
     <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
-    <div class="charts">${chartSecs(ps)}${chartBack(ps)}${chartChanges(ps)}${chartBackVsDiff(ps)}${chartTimeVsRating(ps)}</div></section>`;
+    <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps))}${withExplain(chartBack(ps), () => explainBack(ps))}${withExplain(chartChanges(ps), () => explainChanges(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps))}</div></section>`;
 }
 
 function glossary() {

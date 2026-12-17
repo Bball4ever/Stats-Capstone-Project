@@ -8,6 +8,7 @@ A one-link survey that tests whether a "Written by AI" label changes how people 
 - Everything gets saved through a Google Form into a Google Sheet in your Google Drive, including time on each piece, how often people go back, and where people quit.
 - A dashboard turns the Sheet into counts, a quit funnel, graphs, CSV downloads, and a hidden "Check your work" paired t-test.
   - Graphs: mean rating by label, each person's difference, Group A vs. Group B, each type, each piece, rating by position, difference by AI use and by age, time per piece, going back, and 3 "extra patterns" (below). Every graph has a "Show the numbers" table with n, mean, SD, SE, 95% CI, median, min, max, and t-tests or trend-line stats where they fit.
+  - Under every graph, **What does this mean?** explains the result in plain words and says whether it's statistically significant.
   - The graphs include 3 "extra patterns": what people changed when they went back (first vs. final rating, by label), going back vs. each person's difference, and time spent vs. rating (with a trend line for each label). These show association only, since people chose how long to spend and whether to go back.
 
 What changed and why: [CHANGELOG.md](CHANGELOG.md).
