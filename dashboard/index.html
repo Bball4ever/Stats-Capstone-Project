@@ -108,6 +108,10 @@
   details.nums { margin-top: 6px; font-size: 0.85rem; }
   details.nums summary { cursor: pointer; color: var(--accent); }
   details.nums table { margin-top: 6px; }
+  details.nums .tscroll { overflow-x: auto; }
+  details.nums td, details.nums th { white-space: nowrap; }
+  .glossary dt { font-weight: 700; margin-top: 8px; }
+  .glossary dd { margin: 2px 0 0 0; }
 
   /* tables */
   .tablewrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 10px; }
@@ -148,24 +152,25 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.2"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.3"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
 const ITEMS = [
-  { key: "joke_brother", type: "Joke", labelA: "AI" },
-  { key: "story_lighthouse", type: "Short story", labelA: "Person" },
-  { key: "poem_rain", type: "Poem", labelA: "AI" },
-  { key: "review_umbrella", type: "Product review", labelA: "Person" },
-  { key: "joke_plant", type: "Joke", labelA: "Person" },
-  { key: "story_oak", type: "Short story", labelA: "AI" },
-  { key: "poem_dog", type: "Poem", labelA: "Person" },
-  { key: "review_alarm", type: "Product review", labelA: "AI" }
+  { key: "joke_brother", name: "Little brother", type: "Joke", labelA: "AI" },
+  { key: "story_lighthouse", name: "Lighthouse", type: "Short story", labelA: "Person" },
+  { key: "poem_rain", name: "Rain", type: "Poem", labelA: "AI" },
+  { key: "review_umbrella", name: "Umbrella", type: "Product review", labelA: "Person" },
+  { key: "joke_plant", name: "Houseplant", type: "Joke", labelA: "Person" },
+  { key: "story_oak", name: "Oak tree", type: "Short story", labelA: "AI" },
+  { key: "poem_dog", name: "Dog", type: "Poem", labelA: "Person" },
+  { key: "review_alarm", name: "Alarm clock", type: "Product review", labelA: "AI" }
 ];
 const TYPES = ["Joke", "Short story", "Poem", "Product review"];
 const AI_USE_OPTIONS = ["Never", "A few times a month or less", "About once a week", "A few times a week", "Every day"];
 const AI_USE_SHORT = ["Never", "≤ Monthly", "Weekly", "Few/week", "Daily"]; // short names for the chart axis
 const AGE_OPTIONS = ["Under 18", "18 to 24", "25 to 34", "35 to 49", "50 to 64", "65 or older", "Prefer not to say"];
+const AGE_SHORT = ["<18", "18–24", "25–34", "35–49", "50–64", "65+", "No say"]; // short names for the chart axis
 // Same columns, same order, as the v1 Google Sheet (defined in forms-data.js).
 const HEADERS = FormsData.HEADERS;
 const LONG_HEADERS = ["id", "group", "piece", "type", "label", "rating", "first_rating", "changes", "secs", "visits", "position"];
@@ -286,17 +291,34 @@ const Stats = (function () {
     const q1 = quantile(a, 0.25), q3 = quantile(a, 0.75), iqr = q3 - q1;
     return a.filter((x) => x < q1 - 1.5 * iqr || x > q3 + 1.5 * iqr);
   }
-  // least-squares line y = intercept + slope * x, and the correlation r
+  // least-squares line y = intercept + slope * x, the correlation r, and a t-test for the slope (H0: slope = 0)
   function linreg(xs, ys) {
     const n = xs.length;
-    if (n < 2) return { n, slope: NaN, intercept: NaN, r: NaN };
+    if (n < 2) return { n, slope: NaN, intercept: NaN, r: NaN, se: NaN, t: NaN, p: NaN, lo: NaN, hi: NaN };
     const mx = mean(xs), my = mean(ys);
     let sxy = 0, sxx = 0, syy = 0;
     for (let i = 0; i < n; i++) { const dx = xs[i] - mx, dy = ys[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
-    const slope = sxx ? sxy / sxx : NaN;
-    return { n, slope, intercept: my - slope * mx, r: sxx && syy ? sxy / Math.sqrt(sxx * syy) : NaN };
+    const slope = sxx ? sxy / sxx : NaN, intercept = my - slope * mx;
+    const out = { n, slope, intercept, r: sxx && syy ? sxy / Math.sqrt(sxx * syy) : NaN, se: NaN, t: NaN, p: NaN, lo: NaN, hi: NaN };
+    if (n > 2 && sxx) {
+      let sse = 0;
+      for (let i = 0; i < n; i++) { const e = ys[i] - (intercept + slope * xs[i]); sse += e * e; }
+      const df = n - 2, se = Math.sqrt(sse / df / sxx), ts = tinv(0.975, df);
+      Object.assign(out, { se, t: se ? slope / se : NaN, p: se ? tTwoSided(slope / se, df) : (slope === 0 ? 1 : 0), lo: slope - ts * se, hi: slope + ts * se });
+    }
+    return out;
   }
-  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg };
+  // two-sample t-test (Welch, doesn't assume equal SDs): mean(a) - mean(b)
+  function welch(a, b) {
+    const na = a.length, nb = b.length;
+    if (na < 2 || nb < 2) return { na, nb };
+    const va = sd(a) * sd(a) / na, vb = sd(b) * sd(b) / nb, se = Math.sqrt(va + vb), diff = mean(a) - mean(b);
+    if (!se) return { na, nb, diff, se, df: na + nb - 2, t: NaN, p: diff === 0 ? 1 : 0, lo: diff, hi: diff };
+    const df = (va + vb) * (va + vb) / (va * va / (na - 1) + vb * vb / (nb - 1));
+    const t = diff / se, ts = tinv(0.975, df);
+    return { na, nb, diff, se, df, t, p: tTwoSided(t, df), lo: diff - ts * se, hi: diff + ts * se };
+  }
+  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg, welch };
 })();
 window.Stats = Stats;
 
@@ -318,8 +340,10 @@ function makePerson(raw, nowMs) {
   p.quiet = !p.finished && (!p.lastUpdate || nowMs - p.lastUpdate.getTime() > QUIET_MINS * 60000);
   p.back = num(raw.back_count) || 0;
   p.aiUse = raw.ai_use || "";
+  p.age = raw.age_range || "";
   p.pieces = ITEMS.map((it) => ({
-    key: it.key, type: it.type,
+    key: it.key, name: it.name, type: it.type,
+    pos: num(raw[it.key + "_position"]),
     label: raw[it.key + "_label"] || labelFor(it, p.group),
     rating: num(raw[it.key + "_rating"]),
     first: num(raw[it.key + "_first_rating"]),
@@ -514,15 +538,59 @@ function yAxis(ticks, y, x0, x1, fmtTick) {
 }
 function svg(w, h, label, inner) { return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">${inner}</svg>`; }
 function legend(items) { return `<div class="legend">${items.map(([c, t]) => `<span><span class="sw" style="background:${c}"></span>${esc(t)}</span>`).join("")}</div>`; }
-function numsTable(head, rows) {
-  return `<details class="nums"><summary>Show the numbers</summary><table class="simple"><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
-    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
+function numsTable(head, rows, summary) {
+  return `<details class="nums"><summary>${esc(summary || "Show the numbers")}</summary><div class="tscroll"><table class="simple"><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
 }
 function chartCard(id, title, sub, body) {
   return `<div class="chart" id="${id}"><h3>${esc(title)}</h3><div class="sub">${sub}</div>${body}</div>`;
 }
 const COLOR = { AI: "var(--ai)", Person: "var(--person)" };
 const LABEL_NAME = { AI: "AI label", Person: "Person label" };
+
+/* ---- numbers that go under every graph ---- */
+const STAT_HEAD = ["n", "Mean", "SD", "SE", "95% CI", "Median", "Min", "Max"];
+function describe(a) {
+  const n = a.length, sd = Stats.sd(a);
+  return { n, mean: n ? Stats.mean(a) : NaN, sd, se: sd / Math.sqrt(n), ci: Stats.ci95(a),
+    median: Stats.quantile(a, 0.5), min: n ? Math.min(...a) : NaN, max: n ? Math.max(...a) : NaN };
+}
+function ciText(lo, hi, d) { return isFinite(lo) && isFinite(hi) ? fmt(lo, d) + " to " + fmt(hi, d) : "–"; }
+function statCells(a, d) {
+  const s = describe(a);
+  return [s.n, fmt(s.mean, d), fmt(s.sd, d), fmt(s.se, d), ciText(s.ci[0], s.ci[1], d), fmt(s.median, d), fmt(s.min, d), fmt(s.max, d)];
+}
+function pText(p) { return !isFinite(p) ? "–" : p < 0.001 ? "< 0.001" : fmt(p, 3); }
+const sign = (v, d) => (v > 0 ? "+" : "") + fmt(v, d);
+// one-sample t-test against 0 (is the average difference really different from zero?)
+const T0_HEAD = ["t (vs. 0)", "df", "p-value"];
+function tVs0Cells(a) {
+  const r = Stats.pairedT(a);
+  return r.n >= 2 && isFinite(r.t) ? [fmt(r.t), r.df, pText(r.p)] : ["–", "–", "–"];
+}
+// Cohen's d: the average difference measured in SDs (about 0.2 small, 0.5 medium, 0.8 large)
+function cohenD(a) { const s = describe(a); return s.sd ? s.mean / s.sd : NaN; }
+// two-sample (Welch) t-test, for comparing two different sets of people
+const WELCH_HEAD = ["Difference", "95% CI", "t", "df", "p-value"];
+function welchCells(a, b, label) {
+  const w = Stats.welch(a, b);
+  if (!(w.na >= 2 && w.nb >= 2) || !isFinite(w.t)) return [label, "–", "–", "–", "–", "–"];
+  return [label, sign(w.diff), ciText(w.lo, w.hi), fmt(w.t), fmt(w.df, 1), pText(w.p)];
+}
+// error bar for a 95% CI; clamped to the axis
+function whisker(cx, y, ci, lo, hi, w) {
+  if (!isFinite(ci[0])) return "";
+  const a = y(Math.max(lo, ci[0])), b = y(Math.min(hi, ci[1])), h = w || 5;
+  return `<g stroke="var(--ink)" stroke-width="1.5"><line x1="${cx}" x2="${cx}" y1="${a}" y2="${b}"/>
+    <line x1="${cx - h}" x2="${cx + h}" y1="${a}" y2="${a}"/><line x1="${cx - h}" x2="${cx + h}" y1="${b}" y2="${b}"/></g>`;
+}
+function hWhisker(cy, x, ci, lo, hi, h) {
+  if (!isFinite(ci[0])) return "";
+  const a = x(Math.max(lo, ci[0])), b = x(Math.min(hi, ci[1])), k = h || 4;
+  return `<g stroke="var(--ink)" stroke-width="1.5"><line x1="${a}" x2="${b}" y1="${cy}" y2="${cy}"/>
+    <line x1="${a}" x2="${a}" y1="${cy - k}" y2="${cy + k}"/><line x1="${b}" x2="${b}" y1="${cy - k}" y2="${cy + k}"/></g>`;
+}
+const diffColor = (m) => (m > 0 ? COLOR.Person : m < 0 ? COLOR.AI : "var(--neutral)");
 
 /* 1. mean rating by label, with each person's average as a dot and a 95% CI */
 function chartByLabel(people) {
@@ -542,29 +610,36 @@ function chartByLabel(people) {
         <circle cx="${jx}" cy="${y(v)}" r="8" fill="transparent" data-tip="${esc(gr.ids[i])}: ${fmt(v)} average with the ${LABEL_NAME[gr.lab]}"/>`;
     });
     const [lo, hi] = gr.ci;
-    if (isFinite(lo)) g += `<line x1="${cx}" x2="${cx}" y1="${y(lo)}" y2="${y(hi)}" stroke="var(--ink)" stroke-width="2"/>
-      <line x1="${cx - 8}" x2="${cx + 8}" y1="${y(lo)}" y2="${y(lo)}" stroke="var(--ink)" stroke-width="2"/>
-      <line x1="${cx - 8}" x2="${cx + 8}" y1="${y(hi)}" y2="${y(hi)}" stroke="var(--ink)" stroke-width="2"/>`;
+    g += whisker(cx, y, gr.ci, 1, 10, 8).replace(/stroke-width="1.5"/, 'stroke-width="2"');
     g += `<rect x="${cx - 16}" y="${y(gr.m) - 3}" width="32" height="6" rx="3" fill="${COLOR[gr.lab]}" stroke="var(--card)" stroke-width="2"
         data-tip="${LABEL_NAME[gr.lab]}: mean ${fmt(gr.m)} (95% CI ${fmt(lo)} to ${fmt(hi)}), n = ${gr.vals.length}"/>
       <text class="val" x="${cx + 22}" y="${y(gr.m) + 4}">${fmt(gr.m)}</text>
       <text x="${cx}" y="${H - 8}" text-anchor="middle">${LABEL_NAME[gr.lab]}</text>`;
   });
   return chartCard("c-label", "Mean rating by label",
-    "Each dot is one person's average rating for the 4 pieces with that label. The bar is the mean; the black line is its 95% confidence interval.",
+    "Each dot is one person's average rating for the 4 pieces with that label. The bar is the mean; the black line is its 95% confidence interval. The test of whether the two are really different is in “Check your work”.",
     svg(W, H, "Mean rating by label", g) +
-    numsTable(["Label", "n", "Mean", "SD", "95% CI"], groups.map((gr) => [LABEL_NAME[gr.lab], gr.vals.length, fmt(gr.m), fmt(Stats.sd(gr.vals)), fmt(gr.ci[0]) + " to " + fmt(gr.ci[1])])));
+    numsTable(["Label", ...STAT_HEAD], groups.map((gr) => [LABEL_NAME[gr.lab], ...statCells(gr.vals)])));
 }
 
-/* 2. mean rating by label within each type: grouped bars */
+/* 2. mean rating by label within each type: grouped bars with 95% CIs */
 function chartByType(people) {
   const cells = [];
   TYPES.forEach((type) => ["AI", "Person"].forEach((lab) => {
     const vals = [];
     people.forEach((p) => p.pieces.forEach((x) => { if (x.type === type && x.label === lab && x.rating !== null) vals.push(x.rating); }));
-    cells.push({ type, lab, vals, m: vals.length ? Stats.mean(vals) : null });
+    cells.push({ type, lab, vals, m: vals.length ? Stats.mean(vals) : null, ci: Stats.ci95(vals) });
   }));
   if (!cells.some((c) => c.vals.length)) return chartCard("c-type", "Mean rating by label, for each type", "", `<div class="empty">No ratings yet.</div>`);
+  // each person rated one piece of each type with each label, so we can pair them up
+  const diffs = {};
+  TYPES.forEach((type) => {
+    diffs[type] = [];
+    people.forEach((p) => {
+      const a = p.pieces.find((x) => x.type === type && x.label === "AI"), b = p.pieces.find((x) => x.type === type && x.label === "Person");
+      if (a && b && a.rating !== null && b.rating !== null) diffs[type].push(b.rating - a.rating);
+    });
+  });
   const W = 420, H = 270, L = 30, R = 8, T = 12, B = 30;
   const y = scale(0, 10, H - B, T), band = (W - L - R) / TYPES.length, bw = Math.min(30, band * 0.32);
   let g = yAxis([0, 2, 4, 6, 8, 10], y, L, W - R);
@@ -573,18 +648,18 @@ function chartByType(people) {
     ["AI", "Person"].forEach((lab, li) => {
       const c = cells.find((z) => z.type === type && z.lab === lab);
       const x = li === 0 ? cx - bw - 1 : cx + 1; // 2px gap between the pair
-      if (c.m !== null) g += `<path d="${barPath(x, y(0), bw, y(c.m))}" fill="${COLOR[lab]}" data-tip="${esc(type)}, ${LABEL_NAME[lab]}: mean ${fmt(c.m)} (n = ${c.vals.length} ratings)"/>`;
+      if (c.m !== null) g += `<path d="${barPath(x, y(0), bw, y(c.m))}" fill="${COLOR[lab]}" data-tip="${esc(type)}, ${LABEL_NAME[lab]}: mean ${fmt(c.m)} (95% CI ${ciText(c.ci[0], c.ci[1])}, n = ${c.vals.length} ratings)"/>` +
+        whisker(x + bw / 2, y, c.ci, 0, 10, 4);
     });
     g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(type === "Product review" ? "Review" : type === "Short story" ? "Story" : type)}</text>`;
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
   return chartCard("c-type", "Mean rating by label, for each type",
-    "Every person saw one piece of each type with each label.",
+    "Every person saw one piece of each type with each label. Black lines are 95% confidence intervals.",
     legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, "Mean rating by label within each type", g) +
-    numsTable(["Type", "AI mean", "Person mean", "n each"], TYPES.map((t) => {
-      const a = cells.find((c) => c.type === t && c.lab === "AI"), b = cells.find((c) => c.type === t && c.lab === "Person");
-      return [t, fmt(a.m), fmt(b.m), a.vals.length + " / " + b.vals.length];
-    })));
+    numsTable(["Type", "Label", ...STAT_HEAD], cells.map((c) => [c.type, LABEL_NAME[c.lab], ...statCells(c.vals)])) +
+    numsTable(["Type", ...STAT_HEAD, ...T0_HEAD], TYPES.map((t) => [t, ...statCells(diffs[t]), ...tVs0Cells(diffs[t])]),
+      "Show the difference (Person − AI) for each type, with a paired t-test"));
 }
 
 /* 3. dot plot of each person's difference */
@@ -609,22 +684,101 @@ function chartDiffs(people) {
   ps.forEach((p, i) => {
     const v = vals[i], k = seen[v] = (seen[v] || 0) + 1;
     const cy = H - B - rr - 1 - (k - 1) * (2 * rr + 1);
-    const col = v > 0 ? COLOR.Person : v < 0 ? COLOR.AI : "var(--neutral)";
-    g += `<circle cx="${x(v)}" cy="${cy}" r="${rr}" fill="${col}" stroke="var(--card)" stroke-width="1"/>
-      <circle cx="${x(v)}" cy="${cy}" r="${Math.max(rr, 7)}" fill="transparent" data-tip="${esc(p.id)}: ${p.diff > 0 ? "+" : ""}${fmt(p.diff)} (Person ${fmt(p.personMean)}, AI ${fmt(p.aiMean)})"/>`;
+    g += `<circle cx="${x(v)}" cy="${cy}" r="${rr}" fill="${diffColor(v)}" stroke="var(--card)" stroke-width="1"/>
+      <circle cx="${x(v)}" cy="${cy}" r="${Math.max(rr, 7)}" fill="transparent" data-tip="${esc(p.id)}: ${sign(p.diff)} (Person ${fmt(p.personMean)}, AI ${fmt(p.aiMean)})"/>`;
   });
-  const m = Stats.mean(ps.map((p) => p.diff));
-  g += `<path d="M${x(m)},${H - B + 22} l-5,8 h10 z" fill="var(--ink)" data-tip="Mean difference: ${fmt(m)}"/>
-        <text x="${x(m) + 8}" y="${H - B + 31}" class="val">mean ${m > 0 ? "+" : ""}${fmt(m)}</text>`;
+  const d = ps.map((p) => p.diff), m = Stats.mean(d);
+  g += `<path d="M${x(m)},${H - B + 22} l-5,8 h10 z" fill="var(--ink)" data-tip="Mean difference: ${fmt(m)} (95% CI ${ciText(...Stats.ci95(d))})"/>
+        <text x="${x(m) + 8}" y="${H - B + 31}" class="val">mean ${sign(m)}</text>`;
   const pos = ps.filter((p) => p.diff > 0).length, neg = ps.filter((p) => p.diff < 0).length;
   return chartCard("c-diff", "Each person's difference (Person avg − AI avg)",
     "Right of the dashed line = rated the “Person” pieces higher. Left = rated the “AI” pieces higher.",
     legend([[COLOR.Person, `Person higher (${pos})`], [COLOR.AI, `AI higher (${neg})`], ["var(--neutral)", `No difference (${ps.length - pos - neg})`]]) +
     svg(W, H, "Dot plot of each person's difference", g) +
-    numsTable(["Difference", "People"], Object.keys(stacks).map(Number).sort((a, b) => a - b).map((v) => [(v > 0 ? "+" : "") + v.toFixed(2), stacks[v]])));
+    numsTable(["", ...STAT_HEAD, ...T0_HEAD, "Cohen's d"], [["Difference", ...statCells(d), ...tVs0Cells(d), fmt(cohenD(d))]]) +
+    numsTable(["Difference", "People"], Object.keys(stacks).map(Number).sort((a, b) => a - b).map((v) => [(v > 0 ? "+" : "") + v.toFixed(2), stacks[v]]), "Show how many people had each difference"));
 }
 
-/* 4. average seconds per piece by label */
+/* a mean-with-dots chart of each person's difference, split into categories */
+function diffDotsChart(id, title, sub, cats, people) {
+  const all = cats.flatMap((c) => c.vals);
+  const ext = Math.max(2, Math.ceil(Math.max(...all.map(Math.abs), ...cats.map((c) => (isFinite(c.ci[1]) ? Math.max(Math.abs(c.ci[0]), Math.abs(c.ci[1])) : 0)))));
+  const W = 420, H = 270, L = 36, R = 12, T = 12, B = 30;
+  const y = scale(-ext, ext, H - B, T), band = (W - L - R) / cats.length;
+  let g = yAxis(niceTicks(-ext, ext, 6), y, L, W - R, (t) => (t > 0 ? "+" : "") + t);
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+  cats.forEach((c) => {
+    const cx = L + band * cats.indexOf(c) + band / 2;
+    c.vals.forEach((v, i) => {
+      const jx = cx + (((i * 0.618034) % 1) - 0.5) * band * 0.45;
+      g += `<circle cx="${jx}" cy="${y(v)}" r="3.5" fill="${diffColor(v)}" fill-opacity="0.4"/>
+        <circle cx="${jx}" cy="${y(v)}" r="8" fill="transparent" data-tip="${esc(c.ids[i])}: difference ${sign(v)}"/>`;
+    });
+    if (c.vals.length) {
+      const m = Stats.mean(c.vals);
+      g += whisker(cx, y, c.ci, -ext, ext, 8).replace(/stroke-width="1.5"/, 'stroke-width="2"') +
+        `<rect x="${cx - 16}" y="${y(m) - 3}" width="32" height="6" rx="3" fill="${diffColor(m)}" stroke="var(--card)" stroke-width="2"
+          data-tip="${esc(c.name)}: mean difference ${sign(m)} (95% CI ${ciText(c.ci[0], c.ci[1])}), n = ${c.vals.length}"/>
+        <text class="val" x="${cx + 22}" y="${y(m) + 4}">${sign(m)}</text>`;
+    }
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(c.name)} (n = ${c.vals.length})</text>`;
+  });
+  return chartCard(id, title, sub, svg(W, H, title, g) +
+    numsTable(["", ...STAT_HEAD, ...T0_HEAD, "Cohen's d"], cats.map((c) => [c.name, ...statCells(c.vals), ...tVs0Cells(c.vals), fmt(cohenD(c.vals))])));
+}
+
+/* 4. the label effect in Group A and in Group B */
+function chartGroups(people) {
+  const title = "The difference in Group A and in Group B";
+  const ps = people.filter((p) => p.diff !== null);
+  if (!ps.length) return chartCard("c-group", title, "", `<div class="empty">No one has rated both labels yet.</div>`);
+  const cats = ["A", "B"].map((gr) => {
+    const g = ps.filter((p) => p.group === gr);
+    return { name: "Group " + gr, vals: g.map((p) => p.diff), ids: g.map((p) => p.id), ci: Stats.ci95(g.map((p) => p.diff)) };
+  });
+  const card = diffDotsChart("c-group", title,
+    "Group A and Group B see the labels on opposite pieces. If both groups are above the dashed line, people rated whichever pieces said “Person” higher, so it's the label, not the pieces themselves, making the difference.",
+    cats, people);
+  return card.replace(/<\/div>$/, numsTable(["Comparison", ...WELCH_HEAD], [welchCells(cats[0].vals, cats[1].vals, "Group A − Group B")],
+    "Show the two-sample t-test comparing Group A and Group B") + "</div>");
+}
+
+/* 5. every piece, with each label */
+function chartPieces(people) {
+  const title = "Each piece, by label";
+  const rows = ITEMS.map((it) => {
+    const v = { AI: [], Person: [] };
+    people.forEach((p) => { const x = p.pieces.find((z) => z.key === it.key); if (x && x.rating !== null) v[x.label].push(x.rating); });
+    return { it, v, ci: { AI: Stats.ci95(v.AI), Person: Stats.ci95(v.Person) } };
+  });
+  if (!rows.some((r) => r.v.AI.length || r.v.Person.length)) return chartCard("c-piece", title, "", `<div class="empty">No ratings yet.</div>`);
+  const row = 34, W = 420, L = 104, R = 34, T = 6, B = 28, H = T + B + row * rows.length;
+  const x = scale(0, 10, L, W - R), bh = 11;
+  let g = [0, 2, 4, 6, 8, 10].map((t) => `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--grid)"/>
+    <text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t}</text>`).join("");
+  rows.forEach((r, i) => {
+    const cy = T + row * i + row / 2;
+    g += `<text x="${L - 8}" y="${cy - 2}" text-anchor="end" style="fill:var(--ink)">${esc(r.it.name)}</text>
+          <text x="${L - 8}" y="${cy + 11}" text-anchor="end" style="font-size:10px">${esc(r.it.type)}</text>`;
+    ["AI", "Person"].forEach((lab, li) => {
+      const vals = r.v[lab];
+      if (!vals.length) return;
+      const m = Stats.mean(vals), y0 = li === 0 ? cy - bh - 1 : cy + 1;
+      g += `<rect x="${x(0)}" y="${y0}" width="${x(m) - x(0)}" height="${bh}" rx="3" fill="${COLOR[lab]}"
+          data-tip="${esc(r.it.name)} (${esc(r.it.type)}), ${LABEL_NAME[lab]}: mean ${fmt(m)} (95% CI ${ciText(r.ci[lab][0], r.ci[lab][1])}, n = ${vals.length})"/>` +
+        hWhisker(y0 + bh / 2, x, r.ci[lab], 0, 10, 3);
+    });
+  });
+  g += `<line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - B}" stroke="var(--muted)"/>`;
+  return chartCard("c-piece", title,
+    "Average rating for each piece when it was labeled AI (top bar) and Person (bottom bar). Each piece got the AI label for one group and the Person label for the other, so the two bars are different people. Black lines are 95% confidence intervals.",
+    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, title, g) +
+    numsTable(["Piece", "Type", "Label", ...STAT_HEAD], rows.flatMap((r) => ["AI", "Person"].map((lab) => [r.it.name, r.it.type, LABEL_NAME[lab], ...statCells(r.v[lab])]))) +
+    numsTable(["Piece", ...WELCH_HEAD], rows.map((r) => welchCells(r.v.Person, r.v.AI, r.it.name)),
+      "Show the difference (Person − AI) for each piece, with a two-sample t-test"));
+}
+
+/* 6. average seconds per piece by label */
 function chartSecs(people) {
   const g2 = ["AI", "Person"].map((lab) => {
     const vals = people.map((p) => lab === "AI" ? p.aiSecs : p.personSecs).filter((v) => v !== null);
@@ -638,50 +792,97 @@ function chartSecs(people) {
   g2.forEach((gr, i) => {
     const cx = L + band * i + band / 2;
     if (gr.m !== null) {
-      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(gr.m))}" fill="${COLOR[gr.lab]}" data-tip="${LABEL_NAME[gr.lab]}: ${fmt(gr.m, 1)} seconds per piece on average (n = ${gr.vals.length} people)"/>
-            <text class="val" x="${cx + bw / 2 + 6}" y="${y(gr.m) + 4}">${fmt(gr.m, 1)} s</text>`;
-      if (isFinite(gr.ci[0])) g += `<line x1="${cx}" x2="${cx}" y1="${y(Math.max(0, gr.ci[0]))}" y2="${y(gr.ci[1])}" stroke="var(--ink)" stroke-width="2"/>
-            <line x1="${cx - 6}" x2="${cx + 6}" y1="${y(gr.ci[1])}" y2="${y(gr.ci[1])}" stroke="var(--ink)" stroke-width="2"/>
-            <line x1="${cx - 6}" x2="${cx + 6}" y1="${y(Math.max(0, gr.ci[0]))}" y2="${y(Math.max(0, gr.ci[0]))}" stroke="var(--ink)" stroke-width="2"/>`;
+      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(gr.m))}" fill="${COLOR[gr.lab]}" data-tip="${LABEL_NAME[gr.lab]}: ${fmt(gr.m, 1)} seconds per piece on average (95% CI ${ciText(gr.ci[0], gr.ci[1], 1)}, n = ${gr.vals.length} people)"/>
+            <text class="val" x="${cx + bw / 2 + 6}" y="${y(gr.m) + 4}">${fmt(gr.m, 1)} s</text>` + whisker(cx, y, gr.ci, 0, top, 6);
     }
     g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${LABEL_NAME[gr.lab]}</text>`;
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  // paired: each person's Person-label secs minus their AI-label secs
+  const pd = people.filter((p) => p.aiSecs !== null && p.personSecs !== null).map((p) => p.personSecs - p.aiSecs);
   return chartCard("c-secs", "Average seconds per piece",
     "Each person's average time on the pieces with that label, then averaged across people. Black lines are 95% confidence intervals.",
     svg(W, H, "Average seconds per piece by label", g) +
-    numsTable(["Label", "n", "Mean secs", "95% CI"], g2.map((gr) => [LABEL_NAME[gr.lab], gr.vals.length, fmt(gr.m, 1), fmt(gr.ci[0], 1) + " to " + fmt(gr.ci[1], 1)])));
+    numsTable(["Label", ...STAT_HEAD], g2.map((gr) => [LABEL_NAME[gr.lab], ...statCells(gr.vals, 1)])) +
+    numsTable(["", ...STAT_HEAD, ...T0_HEAD], [["Person − AI seconds", ...statCells(pd, 1), ...tVs0Cells(pd)]], "Show the difference in time (Person − AI), with a paired t-test"));
 }
 
-/* 5. average difference by AI-use level */
-function chartByAiUse(people) {
-  const lv = AI_USE_OPTIONS.map((o, i) => {
-    const vals = people.filter((p) => p.aiUse === o && p.diff !== null).map((p) => p.diff);
-    return { o, short: AI_USE_SHORT[i], vals, m: vals.length ? Stats.mean(vals) : null };
+/* average difference for each answer to a multiple-choice question (AI use, age) */
+function diffByChoice(id, title, sub, options, short, get, people, emptyMsg) {
+  const lv = options.map((o, i) => {
+    const ps = people.filter((p) => get(p) === o && p.diff !== null);
+    const vals = ps.map((p) => p.diff);
+    return { o, short: short[i], vals, m: vals.length ? Stats.mean(vals) : null, ci: Stats.ci95(vals) };
   });
-  if (!lv.some((l) => l.vals.length)) return chartCard("c-aiuse", "Average difference by AI use", "", `<div class="empty">No one has answered the AI question yet.</div>`);
-  const ext = Math.max(1, ...lv.filter((l) => l.m !== null).map((l) => Math.abs(l.m))) * 1.2;
-  const W = 420, H = 270, L = 36, R = 8, T = 14, B = 42;
+  if (!lv.some((l) => l.vals.length)) return chartCard(id, title, "", `<div class="empty">${emptyMsg}</div>`);
+  // The axis fits the people's own differences; a tiny group's huge error bar is cut off at the edge.
+  const ext = Math.max(1, ...lv.flatMap((l) => l.vals.map(Math.abs))) * 1.1;
+  const cut = lv.some((l) => isFinite(l.ci[0]) && (l.ci[0] < -ext || l.ci[1] > ext));
+  const W = 420, H = 286, L = 36, R = 8, T = 14, B = 58;
   const y = scale(-ext, ext, H - B, T), band = (W - L - R) / lv.length, bw = Math.min(44, band * 0.6);
   let g = yAxis(niceTicks(-ext, ext, 6), y, L, W - R, (t) => (t > 0 ? "+" : "") + t);
   lv.forEach((l, i) => {
     const cx = L + band * i + band / 2;
     if (l.m !== null) {
-      const col = l.m > 0 ? COLOR.Person : l.m < 0 ? COLOR.AI : "var(--neutral)";
-      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(l.m))}" fill="${col}" data-tip="${esc(l.o)}: average difference ${l.m > 0 ? "+" : ""}${fmt(l.m)} (n = ${l.vals.length})"/>`;
-      g += `<text class="val" x="${cx}" y="${l.m >= 0 ? y(l.m) - 5 : y(l.m) + 14}" text-anchor="middle">${l.m > 0 ? "+" : ""}${fmt(l.m)}</text>`;
+      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(l.m))}" fill="${diffColor(l.m)}" data-tip="${esc(l.o)}: average difference ${sign(l.m)} (95% CI ${ciText(l.ci[0], l.ci[1])}, n = ${l.vals.length})"/>`;
+      g += whisker(cx, y, l.ci, -ext, ext, 5) +
+        `<text class="val" x="${cx}" y="${H - B + 46}" text-anchor="middle">${sign(l.m)}</text>`;
     }
     g += `<text x="${cx}" y="${H - B + 16}" text-anchor="middle">${esc(l.short)}</text>
           <text x="${cx}" y="${H - B + 31}" text-anchor="middle">n = ${l.vals.length}</text>`;
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
-  return chartCard("c-aiuse", "Average difference by AI use",
-    "Above zero = that group rated the “Person” pieces higher on average. Small groups (low n) bounce around a lot.",
-    svg(W, H, "Average difference by AI-use level", g) +
-    numsTable(["AI use", "n", "Mean difference"], lv.map((l) => [l.o, l.vals.length, fmt(l.m)])));
+  return chartCard(id, title, sub, svg(W, H, title, g) +
+    (cut ? `<p class="muted small" style="margin:6px 0 0">Some error bars run past the edge of the graph because those groups have very few people. The full intervals are in the table.</p>` : "") +
+    numsTable(["Answer", ...STAT_HEAD, ...T0_HEAD], lv.map((l) => [l.o, ...statCells(l.vals), ...tVs0Cells(l.vals)])));
 }
 
-/* 6. back count distribution */
+/* 7. average difference by AI-use level */
+function chartByAiUse(people) {
+  return diffByChoice("c-aiuse", "Average difference by AI use",
+    "Above zero = that group rated the “Person” pieces higher on average. Black lines are 95% confidence intervals. Small groups (low n) bounce around a lot.",
+    AI_USE_OPTIONS, AI_USE_SHORT, (p) => p.aiUse, people, "No one has answered the AI question yet.");
+}
+
+/* 8. average difference by age range */
+function chartByAge(people) {
+  return diffByChoice("c-age", "Average difference by age",
+    "Above zero = that age group rated the “Person” pieces higher on average. Black lines are 95% confidence intervals. Groups with only a few people can't tell you much.",
+    AGE_OPTIONS, AGE_SHORT, (p) => p.age, people, "No one has answered the age question yet.");
+}
+
+/* 9. rating by position (1st piece they saw through 8th) */
+function chartPosition(people) {
+  const title = "Rating by position (1st to 8th piece seen)";
+  const pts = [];
+  people.forEach((p) => p.pieces.forEach((x) => { if (x.rating !== null && x.pos >= 1 && x.pos <= 8) pts.push({ pos: x.pos, r: x.rating, lab: x.label }); }));
+  if (!pts.length) return chartCard("c-position", title, "", `<div class="empty">No ratings yet.</div>`);
+  const by = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => { const v = pts.filter((d) => d.pos === n).map((d) => d.r); return { n, v, m: v.length ? Stats.mean(v) : null, ci: Stats.ci95(v) }; });
+  const W = 420, H = 260, L = 36, R = 12, T = 12, B = 42;
+  const x = scale(0.5, 8.5, L, W - R), y = scale(1, 10, H - B, T);
+  let g = yAxis([2, 4, 6, 8, 10], y, L, W - R);
+  const f = Stats.linreg(pts.map((d) => d.pos), pts.map((d) => d.r));
+  if (isFinite(f.slope)) g += `<line x1="${x(1)}" x2="${x(8)}" y1="${y(f.intercept + f.slope)}" y2="${y(f.intercept + f.slope * 8)}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 4"
+      data-tip="Trend: ${sign(f.slope, 3)} points per position (p = ${pText(f.p)})"/>`;
+  const line = by.filter((b) => b.m !== null).map((b) => `${x(b.n)},${y(b.m)}`).join(" ");
+  g += `<polyline points="${line}" fill="none" stroke="var(--bar)" stroke-width="2"/>`;
+  by.forEach((b) => {
+    g += `<text x="${x(b.n)}" y="${H - B + 16}" text-anchor="middle">${b.n}</text>`;
+    if (b.m === null) return;
+    g += whisker(x(b.n), y, b.ci, 1, 10, 4) +
+      `<circle cx="${x(b.n)}" cy="${y(b.m)}" r="4.5" fill="var(--bar)" stroke="var(--card)" stroke-width="1.5"/>
+       <circle cx="${x(b.n)}" cy="${y(b.m)}" r="9" fill="transparent" data-tip="Piece #${b.n} they saw: mean ${fmt(b.m)} (95% CI ${ciText(b.ci[0], b.ci[1])}, n = ${b.v.length})"/>`;
+  });
+  g += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">position (which piece it was in their order)</text>`;
+  return chartCard("c-position", title,
+    "Everyone saw the 8 pieces in a random order. The dots are the average rating at each position, with 95% confidence intervals; the dashed line is the trend. A line going down would mean people got pickier (or tired) as they went.",
+    svg(W, H, title, g) +
+    `<p class="muted small" style="margin:6px 0 0">Trend: ${trendText(f, "position", 1)}.</p>` +
+    numsTable(["Position", ...STAT_HEAD], by.map((b) => [b.n, ...statCells(b.v)])) +
+    numsTable(FIT_HEAD, [fitCells("All ratings", f)], "Show the trend line (linear regression)"));
+}
+
+/* 10. back count distribution */
 function chartBack(people) {
   if (!people.length) return chartCard("c-back", "How many times people went back", "", `<div class="empty">No one yet.</div>`);
   const CAP = 10;
@@ -701,19 +902,24 @@ function chartBack(people) {
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>
         <text x="${(L + W - R) / 2}" y="${H - 2}" text-anchor="middle">times they went back (Back button or Edit)</text>`;
+  const backs = people.map((p) => p.back);
   return chartCard("c-back", "How many times people went back", "Bar height = number of people.",
     svg(W, H, "Back count distribution", g) +
-    numsTable(["Times back", "People"], shownCounts.map((c, i) => [i === CAP ? CAP + "+" : i, c])));
+    numsTable(["", ...STAT_HEAD], [["Times back", ...statCells(backs)]]) +
+    numsTable(["Times back", "People", "Percent"], shownCounts.map((c, i) => [i === CAP ? CAP + "+" : i, c, pct(c, people.length)]), "Show how many people went back each number of times"));
 }
 
-/* ---- shared helpers for the extra-pattern graphs ---- */
-const sign = (v) => (v > 0 ? "+" : "") + fmt(v);
+/* ---- shared helpers for the trend-line graphs ---- */
 function trendText(f, xName, unit) {
   if (!(f.n >= 3) || !isFinite(f.slope)) return "not enough data";
-  return `${sign(f.slope * unit)} points per ${unit === 1 ? "extra " + xName : unit + " extra " + xName} (r = ${fmt(f.r)}, n = ${f.n})`;
+  return `${sign(f.slope * unit)} points per ${unit === 1 ? "extra " + xName : unit + " extra " + xName} (r = ${fmt(f.r)}, p = ${pText(f.p)}, n = ${f.n})`;
+}
+const FIT_HEAD = ["Line", "n", "Slope", "SE of slope", "95% CI for slope", "t", "df", "p-value", "Intercept", "r", "r²"];
+function fitCells(name, f) {
+  return [name, f.n, fmt(f.slope, 3), fmt(f.se, 3), ciText(f.lo, f.hi, 3), fmt(f.t), f.n > 2 ? f.n - 2 : "–", pText(f.p), fmt(f.intercept), fmt(f.r), fmt(f.r * f.r)];
 }
 
-/* 7. what people changed: first rating vs final rating, by label */
+/* 11. what people changed: first rating vs final rating, by label */
 function chartChanges(people) {
   const rows = ["AI", "Person"].map((lab) => {
     const ch = [];
@@ -741,14 +947,15 @@ function chartChanges(people) {
   });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
   const avg = (r) => (r.ch.length ? Stats.mean(r.ch.map((c) => c.d)) : null);
-  const list = rows.flatMap((r) => r.ch.map((c) => [c.p.id, c.x.type, LABEL_NAME[r.lab], c.x.first, c.x.rating, sign(c.d).replace(".00", ""), c.x.changes]));
+  const list = rows.flatMap((r) => r.ch.map((c) => [c.p.id, c.x.type, LABEL_NAME[r.lab], c.x.first, c.x.rating, sign(c.d, 0), c.x.changes]));
   return chartCard("c-changes", title,
     "Every rating someone changed, comparing the first rating they picked with their final one. Changes happen with the Back button or Edit on the review page.",
     legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, title, g) +
-    `<p class="muted small" style="margin:6px 0 0">${rows.map((r) => `${LABEL_NAME[r.lab]}: ${r.ch.length} of ${r.rated} ratings changed, average change ${r.ch.length ? sign(avg(r)) : "–"}`).join(". ")}.</p>` +
+    `<p class="muted small" style="margin:6px 0 0">${rows.map((r) => `${LABEL_NAME[r.lab]}: ${r.ch.length} of ${r.rated} ratings changed (${pct(r.ch.length, r.rated)}), average change ${r.ch.length ? sign(avg(r)) : "–"}`).join(". ")}.</p>` +
     numsTable(["Label", "Ratings", "Changed", "Went up", "Went down", "Back to same", "Average change"],
       rows.map((r) => [LABEL_NAME[r.lab], r.rated, r.ch.length, r.up.length, r.down.length, r.same.length, r.ch.length ? sign(avg(r)) : "–"])) +
-    numsTable(["Person", "Type", "Label", "First", "Final", "Change", "Times changed"], list).replace("Show the numbers", "Show every change"));
+    numsTable(["Label", ...STAT_HEAD], rows.map((r) => [LABEL_NAME[r.lab], ...statCells(r.ch.map((c) => c.d))]), "Show the stats for the size of each change (final − first)") +
+    numsTable(["Person", "Type", "Label", "First", "Final", "Change", "Times changed"], list, "Show every change"));
 }
 
 /* scatter plot with a trend line for each series; points: {x, y, lab, tip} */
@@ -789,10 +996,11 @@ function scatter(id, title, sub, pts, o) {
     svg(W, H, title, g) +
     `<p class="muted small" style="margin:6px 0 0">${fits.map((t) => `${t.lab ? LABEL_NAME[t.lab] + " trend" : "Trend"}: ${trendText(t.f, o.unitName, o.unit)}`).join(".<br>")}.` +
     `${clipped ? `<br>${clipped} very long time${clipped === 1 ? " is" : "s are"} drawn at the right edge (still counted in the trend).` : ""}</p>` +
-    numsTable(["Line", "n", "Slope", "r"], fits.map((t) => [t.lab ? LABEL_NAME[t.lab] : "All", t.f.n, fmt(t.f.slope, 3), fmt(t.f.r)])));
+    numsTable(FIT_HEAD, fits.map((t) => fitCells(t.lab ? LABEL_NAME[t.lab] : "All", t.f)), "Show the trend line numbers (linear regression)") +
+    numsTable(["", ...STAT_HEAD], [[o.xLabel, ...statCells(xs, 1)], [o.yLabel, ...statCells(pts.map((d) => d.y))]], "Show the stats for each variable"));
 }
 
-/* 8. going back vs each person's difference */
+/* 12. going back vs each person's difference */
 function chartBackVsDiff(people) {
   const title = "Going back vs. each person's difference";
   const ps = people.filter((p) => p.diff !== null);
@@ -801,11 +1009,11 @@ function chartBackVsDiff(people) {
   return scatter("c-backdiff", title,
     "One dot per person. Above the dashed line = rated the “Person” pieces higher. The line shows whether people who went back more had a bigger or smaller gap.",
     ps.map((p) => ({ x: p.back, y: p.diff, tip: `${p.id}: went back ${p.back} time${p.back === 1 ? "" : "s"}, difference ${sign(p.diff)}` })),
-    { xMin: 0, xInt: true, xName: "times they went back (Back button or Edit)", unitName: "time going back", unit: 1,
+    { xMin: 0, xInt: true, xName: "times they went back (Back button or Edit)", unitName: "time going back", unit: 1, xLabel: "Times back", yLabel: "Difference",
       yMin: -ext, yMax: ext, yTicks: niceTicks(-ext, ext, 6), yFmt: (t) => (t > 0 ? "+" : "") + t, zeroLine: true, jitterX: 14, pad: 0.3, series: [null] });
 }
 
-/* 9. seconds on a piece vs the rating it got, by label */
+/* 13. seconds on a piece vs the rating it got, by label */
 function chartTimeVsRating(people) {
   const title = "Time spent vs. rating";
   const pts = [];
@@ -815,7 +1023,7 @@ function chartTimeVsRating(people) {
   if (pts.length < 2) return chartCard("c-timerating", title, "", `<div class="empty">Not enough ratings yet.</div>`);
   return scatter("c-timerating", title,
     "One dot per rated piece. If a line goes up, people who spent longer on a piece tended to rate it higher.",
-    pts, { xMin: 0, clip: true, xName: "seconds spent on the piece", unitName: "seconds", unit: 10,
+    pts, { xMin: 0, clip: true, xName: "seconds spent on the piece", unitName: "seconds", unit: 10, xLabel: "Seconds", yLabel: "Rating",
       yMin: 1, yMax: 10, yTicks: [2, 4, 6, 8, 10], jitterY: 8, series: ["AI", "Person"] });
 }
 
@@ -858,11 +1066,31 @@ function quitSection() {
 function graphsSection() {
   const ps = shown();
   return `<section class="card" id="graphs"><h2>Graphs</h2>
-    <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details.</p>
-    <div class="charts">${chartByLabel(ps)}${chartByType(ps)}${chartDiffs(ps)}${chartSecs(ps)}${chartByAiUse(ps)}${chartBack(ps)}</div>
+    <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details. Every graph has “Show the numbers” underneath.</p>
+    ${glossary()}
+    <h3 style="margin-top:18px">The label effect</h3>
+    <div class="charts">${chartByLabel(ps)}${chartDiffs(ps)}${chartGroups(ps)}${chartByType(ps)}${chartPieces(ps)}${chartPosition(ps)}</div>
+    <h3 style="margin-top:24px">Who it affected most</h3>
+    <div class="charts">${chartByAiUse(ps)}${chartByAge(ps)}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
-    <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label was assigned at random.</p>
-    <div class="charts">${chartChanges(ps)}${chartBackVsDiff(ps)}${chartTimeVsRating(ps)}</div></section>`;
+    <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
+    <div class="charts">${chartSecs(ps)}${chartBack(ps)}${chartChanges(ps)}${chartBackVsDiff(ps)}${chartTimeVsRating(ps)}</div></section>`;
+}
+
+function glossary() {
+  return `<details class="nums glossary"><summary>What do n, SD, SE, 95% CI, p-value, r and the rest mean?</summary><dl>
+    <dt>n</dt><dd>How many numbers went into it (people, or ratings).</dd>
+    <dt>Mean</dt><dd>The average.</dd>
+    <dt>SD (standard deviation)</dt><dd>How spread out the numbers are. About how far a typical value is from the mean.</dd>
+    <dt>SE (standard error)</dt><dd>How much the mean would bounce around if you ran the survey again with different people. SE = SD ÷ √n, so it shrinks as n grows.</dd>
+    <dt>95% CI (confidence interval)</dt><dd>A range of believable values for the true mean. The black error bars on the graphs. If two intervals don't overlap, that's a hint the difference is real (the t-test is the proper check).</dd>
+    <dt>Median, Min, Max</dt><dd>The middle value, the smallest and the largest.</dd>
+    <dt>Difference</dt><dd>A person's average rating for “Person” pieces minus their average for “AI” pieces. Above 0 = they liked the “Person” ones more.</dd>
+    <dt>t, df and p-value</dt><dd>From a t-test. “vs. 0” tables ask: is the average difference really different from zero? A p-value below 0.05 means a difference this big would be unlikely if the label made no difference. Paired t-tests compare two things rated by the same people; two-sample (Welch) t-tests compare different people.</dd>
+    <dt>Cohen's d</dt><dd>How big the effect is, measured in SDs: about 0.2 is small, 0.5 medium, 0.8 large.</dd>
+    <dt>Slope (trend line)</dt><dd>How much the rating (or difference) changes, on average, for each step to the right. Its p-value checks if the slope is really different from 0.</dd>
+    <dt>r and r²</dt><dd>r is the correlation, from −1 to +1: how closely the dots follow a straight line (0 = no pattern). r² is the share of the up-and-down variation the line explains.</dd>
+  </dl><p class="muted small">Careful: with lots of tables, a few p-values will be under 0.05 just by luck. Your main result is the one paired t-test in “Check your work”; the rest is for exploring.</p></details>`;
 }
 
 function tableCols() { return D.headers.concat(["difference"]); }

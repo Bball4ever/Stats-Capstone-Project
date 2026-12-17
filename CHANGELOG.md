@@ -12,6 +12,13 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: more graphs and full stats (version 2.3)
+- New graphs: **the difference in Group A and in Group B** (with a two-sample t-test comparing them), **each piece by label** (with a two-sample t-test per piece), **rating by position** (1st to 8th piece seen, with a trend line), and **average difference by age**.
+- Every graph's "Show the numbers" now has n, mean, SD, SE, 95% CI, median, min and max. Difference tables add a t-test against 0 (t, df, p-value) and Cohen's d; per-type differences get a paired t-test; trend lines get slope, SE, 95% CI, t, df, p-value, intercept, r and r².
+- 95% confidence-interval error bars on every bar chart.
+- A "What do these mean?" box explaining each stat, with a warning that many p-values means some will be under 0.05 by luck.
+- Graphs are grouped into "The label effect", "Who it affected most" and "Extra patterns".
+
 ### Dashboard: extra-pattern graphs (version 2.2)
 - **What people changed when they went back**: every changed rating, first vs. final, split by label (went up, went down, changed then back to the same), with a list of every change.
 - **Going back vs. each person's difference**: one dot per person, with a trend line and r.

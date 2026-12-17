@@ -97,7 +97,7 @@ test("demo data: every section, chart and table renders with no console errors",
   assert.equal(await page.locator(".tile").count(), 6);
   assert.equal(await page.locator(".funnel .track").count(), 11);
   assert.ok(await page.locator("#quitters tbody tr").count() > 0, "quitter list");
-  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating"]) {
+  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age"]) {
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
@@ -254,7 +254,7 @@ test("opening the Sheet's CSV: one row per person, junk skipped, nothing runs, n
   await context.close();
 });
 
-test("the extra-pattern graphs: changed ratings, going back, and time spent (numbers worked by hand)", async () => {
+test("the newer graphs and their stats tables (numbers worked by hand)", async () => {
   const { page, errors, context } = await openDash(createForm());
   // secs = 2 x rating on every piece, so the time trend is exactly +5 points per 10 seconds.
   const secs = (rs) => Object.fromEntries(FD.ITEMS.map((k, i) => [k + "_secs", rs[i] * 2]));
@@ -277,20 +277,49 @@ test("the extra-pattern graphs: changed ratings, going back, and time spent (num
     ["AI label", "12", "2", "1", "0", "1", "+1.00"],
     ["Person label", "12", "1", "0", "1", "0", "-2.00"]
   ]);
-  assert.match(await page.textContent("#c-changes"), /AI label: 2 of 12 ratings changed, average change \+1\.00\. Person label: 1 of 12 ratings changed, average change -2\.00\./);
+  assert.match(await page.textContent("#c-changes"), /AI label: 2 of 12 ratings changed \(17%\), average change \+1\.00\. Person label: 1 of 12 ratings changed \(8%\), average change -2\.00\./);
+  // Size of each change. AI: +2 and 0 -> mean 1, SD sqrt(2) = 1.41, SE 1, CI 1 ± 12.706 x 1.
   assert.deepEqual(await nums("c-changes", 1), [
+    ["AI label", "2", "1.00", "1.41", "1.00", "-11.71 to 13.71", "1.00", "0.00", "2.00"],
+    ["Person label", "1", "-2.00", "–", "–", "–", "-2.00", "-2.00", "-2.00"]
+  ]);
+  assert.deepEqual(await nums("c-changes", 2), [
     ["p_one11111", "Joke", "AI label", "4", "6", "+2", "1"],
     ["p_two22222", "Poem", "AI label", "5", "5", "0", "2"],
     ["p_two22222", "Short story", "Person label", "7", "5", "-2", "1"]
   ]);
   // 2. Going back vs difference: points (0, -0.5), (2, 0), (4, 6).
-  // slope = 13 / 8 = 1.625, r = 13 / sqrt(8 x 26.1667) = 0.8985
-  assert.deepEqual(await nums("c-backdiff"), [["All", "3", "1.625", "0.90"]]);
+  //   slope = Sxy/Sxx = 13/8 = 1.625, intercept = 1.8333 - 1.625 x 2 = -1.42, r = 13/sqrt(8 x 26.1667) = 0.8985, r² = 0.81
+  //   residuals 0.9167, -1.8333, 0.9167 -> SSE 5.0417, SE of slope = sqrt(5.0417/1/8) = 0.794, t = 2.05, df = 1,
+  //   p = 1 - (2/pi)·atan(2.047) = 0.289, CI = 1.625 ± 12.706 x 0.794 = -8.462 to 11.712
+  assert.deepEqual(await nums("c-backdiff"), [["All", "3", "1.625", "0.794", "-8.462 to 11.712", "2.05", "1", "0.289", "-1.42", "0.90", "0.81"]]);
+  //   times back 0, 2, 4: mean 2, SD 2, SE 1.15, CI 2 ± 4.303 x 1.155 (df = 2). Differences -0.5, 0, 6: mean 1.83, SD 3.62, SE 2.09, CI 1.83 ± 4.303 x 2.088
+  assert.deepEqual(await nums("c-backdiff", 1), [
+    ["Times back", "3", "2.0", "2.0", "1.2", "-3.0 to 7.0", "2.0", "0.0", "4.0"],
+    ["Difference", "3", "1.83", "3.62", "2.09", "-7.15 to 10.82", "0.00", "-0.50", "6.00"]
+  ]);
   assert.equal(await page.locator("#c-backdiff svg circle[data-tip]").count(), 3);
-  // 3. Time vs rating: 12 AI and 12 Person dots, each line exactly 0.5 points per second.
-  assert.deepEqual(await nums("c-timerating"), [["AI label", "12", "0.500", "1.00"], ["Person label", "12", "0.500", "1.00"]]);
-  assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, n = 12\)/);
+  // 3. Time vs rating: 12 AI and 12 Person dots, each line exactly 0.5 points per second, r = 1.
+  const fit = await nums("c-timerating");
+  assert.deepEqual(fit.map((r) => [r[0], r[1], r[2], r[9], r[10]]), [["AI label", "12", "0.500", "1.00", "1.00"], ["Person label", "12", "0.500", "1.00", "1.00"]]);
+  assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, p = < 0\.001, n = 12\)/);
   assert.equal(await page.locator("#c-timerating svg circle[data-tip]").count(), 24);
+  // 4. Groups. A: -0.5 and 0 -> mean -0.25, SD 0.35, SE 0.25, CI -0.25 ± 12.706 x 0.25, t = -1, p = 0.5, d = -0.25/0.354 = -0.71. B: only 6.
+  assert.deepEqual(await nums("c-group"), [
+    ["Group A", "2", "-0.25", "0.35", "0.25", "-3.43 to 2.93", "-0.25", "-0.50", "0.00", "-1.00", "1", "0.500", "-0.71"],
+    ["Group B", "1", "6.00", "–", "–", "–", "6.00", "6.00", "6.00", "–", "–", "–", "–"]
+  ]);
+  assert.deepEqual(await nums("c-group", 1), [["Group A − Group B", "–", "–", "–", "–", "–"]], "Group B has 1 person: too few for a t-test");
+  // 5. Age: all 3 said 18 to 24. t = 1.833/2.088 = 0.88, df 2, p = 1 - t/sqrt(t² + 2) = 0.473.
+  assert.deepEqual((await nums("c-age"))[1], ["18 to 24", "3", "1.83", "3.62", "2.09", "-7.15 to 10.82", "0.00", "-0.50", "6.00", "0.88", "2", "0.473"]);
+  assert.equal((await nums("c-age"))[0][1], "0", "no one under 18");
+  // 6. Position 1 was joke_brother for everyone here: 6, 5, 9 -> mean 6.67, SD 2.08, SE 1.20, CI 6.67 ± 4.303 x 1.202.
+  assert.deepEqual((await nums("c-position"))[0], ["1", "3", "6.67", "2.08", "1.20", "1.50 to 11.84", "6.00", "5.00", "9.00"]);
+  // 7. Each piece: joke_brother was rated 6 and 5 with the AI label (group A) and 9 with the Person label (group B).
+  const pieces = await nums("c-piece");
+  assert.deepEqual(pieces[0].slice(0, 5), ["Little brother", "Joke", "AI label", "2", "5.50"]);
+  assert.deepEqual(pieces[1].slice(0, 5), ["Little brother", "Joke", "Person label", "1", "9.00"]);
+  assert.equal(pieces.length, 16);
   assert.deepEqual(errors, []);
   await context.close();
 });
