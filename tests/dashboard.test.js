@@ -97,7 +97,7 @@ test("demo data: every section, chart and table renders with no console errors",
   assert.equal(await page.locator(".tile").count(), 6);
   assert.equal(await page.locator(".funnel .track").count(), 11);
   assert.ok(await page.locator("#quitters tbody tr").count() > 0, "quitter list");
-  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back"]) {
+  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating"]) {
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
@@ -244,12 +244,53 @@ test("opening the Sheet's CSV: one row per person, junk skipped, nothing runs, n
   // Loading newer answers replaces the data.
   await page.click("#more");
   await page.setInputFiles("#file", sheetCSV("newer.csv", [fullSave("p_dddd4444", "A", 1, "finished", all8)]));
-  await page.waitForFunction(() => document.querySelector(".tile .n").textContent === "1");
+  await page.waitForFunction(() => (document.querySelector(".tile .n") || {}).textContent === "1");
   assert.match(await page.textContent(".top"), /newer\.csv/);
 
   // Nothing ever left the browser: the only requests were for the page itself.
   assert.deepEqual([...log.hosts], ["survey.test"]);
   assert.ok(log.requests.every((r) => r.method === "GET"));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the extra-pattern graphs: changed ratings, going back, and time spent (numbers worked by hand)", async () => {
+  const { page, errors, context } = await openDash(createForm());
+  // secs = 2 x rating on every piece, so the time trend is exactly +5 points per 10 seconds.
+  const secs = (rs) => Object.fromEntries(FD.ITEMS.map((k, i) => [k + "_secs", rs[i] * 2]));
+  const r1 = [6, 7, 5, 8, 4, 9, 6, 7], r2 = [5, 5, 5, 5, 5, 5, 5, 5], r3 = [9, 3, 9, 3, 3, 9, 3, 9];
+  const file = sheetCSV("extras.csv", [
+    // Group A. AI pieces: joke_brother, poem_rain, story_oak, review_alarm. Difference = 6.25 - 6.75 = -0.5
+    // joke_brother (AI) went 4 -> 6: up 2.
+    fullSave("p_one11111", "A", 1, "finished", r1, Object.assign(secs(r1), { back_count: 0, joke_brother_first_rating: 4, joke_brother_changes: 1 })),
+    // Difference 0. story_lighthouse (Person) went 7 -> 5: down 2. poem_rain (AI) changed twice, ended where it started.
+    fullSave("p_two22222", "A", 1, "finished", r2, Object.assign(secs(r2), { back_count: 2, story_lighthouse_first_rating: 7, story_lighthouse_changes: 1, poem_rain_changes: 2 })),
+    // Group B (labels flipped). AI pieces all rated 3, Person pieces all rated 9: difference +6.
+    fullSave("p_three333", "B", 1, "finished", r3, Object.assign(secs(r3), { back_count: 4 }))
+  ]);
+  await page.setInputFiles("#file", file);
+  await page.waitForSelector("#c-changes");
+
+  const nums = (id, n) => page.$$eval(`#${id} details.nums`, (ds, n) => [...ds[n].querySelectorAll("tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)), n || 0);
+  // 1. What changed: AI up 1 / down 0 / same 1, Person up 0 / down 1 / same 0.
+  assert.deepEqual(await nums("c-changes"), [
+    ["AI label", "12", "2", "1", "0", "1", "+1.00"],
+    ["Person label", "12", "1", "0", "1", "0", "-2.00"]
+  ]);
+  assert.match(await page.textContent("#c-changes"), /AI label: 2 of 12 ratings changed, average change \+1\.00\. Person label: 1 of 12 ratings changed, average change -2\.00\./);
+  assert.deepEqual(await nums("c-changes", 1), [
+    ["p_one11111", "Joke", "AI label", "4", "6", "+2", "1"],
+    ["p_two22222", "Poem", "AI label", "5", "5", "0", "2"],
+    ["p_two22222", "Short story", "Person label", "7", "5", "-2", "1"]
+  ]);
+  // 2. Going back vs difference: points (0, -0.5), (2, 0), (4, 6).
+  // slope = 13 / 8 = 1.625, r = 13 / sqrt(8 x 26.1667) = 0.8985
+  assert.deepEqual(await nums("c-backdiff"), [["All", "3", "1.625", "0.90"]]);
+  assert.equal(await page.locator("#c-backdiff svg circle[data-tip]").count(), 3);
+  // 3. Time vs rating: 12 AI and 12 Person dots, each line exactly 0.5 points per second.
+  assert.deepEqual(await nums("c-timerating"), [["AI label", "12", "0.500", "1.00"], ["Person label", "12", "0.500", "1.00"]]);
+  assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, n = 12\)/);
+  assert.equal(await page.locator("#c-timerating svg circle[data-tip]").count(), 24);
   assert.deepEqual(errors, []);
   await context.close();
 });

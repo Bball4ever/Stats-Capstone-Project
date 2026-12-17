@@ -12,6 +12,12 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: extra-pattern graphs (version 2.2)
+- **What people changed when they went back**: every changed rating, first vs. final, split by label (went up, went down, changed then back to the same), with a list of every change.
+- **Going back vs. each person's difference**: one dot per person, with a trend line and r.
+- **Time spent vs. rating**: one dot per rated piece, with a trend line for each label, given as "points per 10 extra seconds".
+- These are labeled as association, not cause and effect.
+
 ### Survey: share message on the last screen
 - After the debrief (and on the "already taken" screen) there's a box asking people to send the survey to **2 friends who haven't taken it yet**, with a ready-made message and a **Copy message** button.
 - The message says it's for a friend's stats project, has the plain survey link, and asks the next person to pass it on without saying what it's about. It never mentions AI or labels.

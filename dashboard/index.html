@@ -148,7 +148,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.1.2"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.2"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -286,7 +286,17 @@ const Stats = (function () {
     const q1 = quantile(a, 0.25), q3 = quantile(a, 0.75), iqr = q3 - q1;
     return a.filter((x) => x < q1 - 1.5 * iqr || x > q3 + 1.5 * iqr);
   }
-  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers };
+  // least-squares line y = intercept + slope * x, and the correlation r
+  function linreg(xs, ys) {
+    const n = xs.length;
+    if (n < 2) return { n, slope: NaN, intercept: NaN, r: NaN };
+    const mx = mean(xs), my = mean(ys);
+    let sxy = 0, sxx = 0, syy = 0;
+    for (let i = 0; i < n; i++) { const dx = xs[i] - mx, dy = ys[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+    const slope = sxx ? sxy / sxx : NaN;
+    return { n, slope, intercept: my - slope * mx, r: sxx && syy ? sxy / Math.sqrt(sxx * syy) : NaN };
+  }
+  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg };
 })();
 window.Stats = Stats;
 
@@ -312,6 +322,8 @@ function makePerson(raw, nowMs) {
     key: it.key, type: it.type,
     label: raw[it.key + "_label"] || labelFor(it, p.group),
     rating: num(raw[it.key + "_rating"]),
+    first: num(raw[it.key + "_first_rating"]),
+    changes: num(raw[it.key + "_changes"]) || 0,
     secs: num(raw[it.key + "_secs"]),
     visits: num(raw[it.key + "_visits"])
   }));
@@ -694,6 +706,119 @@ function chartBack(people) {
     numsTable(["Times back", "People"], shownCounts.map((c, i) => [i === CAP ? CAP + "+" : i, c])));
 }
 
+/* ---- shared helpers for the extra-pattern graphs ---- */
+const sign = (v) => (v > 0 ? "+" : "") + fmt(v);
+function trendText(f, xName, unit) {
+  if (!(f.n >= 3) || !isFinite(f.slope)) return "not enough data";
+  return `${sign(f.slope * unit)} points per ${unit === 1 ? "extra " + xName : unit + " extra " + xName} (r = ${fmt(f.r)}, n = ${f.n})`;
+}
+
+/* 7. what people changed: first rating vs final rating, by label */
+function chartChanges(people) {
+  const rows = ["AI", "Person"].map((lab) => {
+    const ch = [];
+    people.forEach((p) => p.pieces.forEach((x) => {
+      if (x.label === lab && x.rating !== null && x.first !== null && (x.changes > 0 || x.first !== x.rating)) ch.push({ p, x, d: x.rating - x.first });
+    }));
+    const rated = people.reduce((n, p) => n + p.pieces.filter((x) => x.label === lab && x.rating !== null).length, 0);
+    return { lab, ch, rated, up: ch.filter((c) => c.d > 0), down: ch.filter((c) => c.d < 0), same: ch.filter((c) => c.d === 0) };
+  });
+  const title = "What people changed when they went back";
+  if (!rows.some((r) => r.ch.length)) return chartCard("c-changes", title, "", `<div class="empty">No one has changed a rating yet.</div>`);
+  const cats = [["up", "Went up"], ["down", "Went down"], ["same", "Changed, then back to the same"]];
+  const top = Math.max(...rows.flatMap((r) => cats.map(([k]) => r[k].length))) * 1.15 || 1;
+  const W = 420, H = 260, L = 36, R = 8, T = 12, B = 30;
+  const y = scale(0, top, H - B, T), band = (W - L - R) / cats.length, bw = Math.min(40, band * 0.32);
+  let g = yAxis(niceTicks(0, top, 5).filter((t) => Number.isInteger(t)), y, L, W - R);
+  cats.forEach(([k, name], ci) => {
+    const cx = L + band * ci + band / 2;
+    rows.forEach((r, li) => {
+      const n = r[k].length, x = li === 0 ? cx - bw - 1 : cx + 1;
+      if (n) g += `<path d="${barPath(x, y(0), bw, y(n))}" fill="${COLOR[r.lab]}" data-tip="${LABEL_NAME[r.lab]}: ${n} rating${n === 1 ? "" : "s"} ${name.toLowerCase()}"/>
+        <text class="val" x="${x + bw / 2}" y="${y(n) - 5}" text-anchor="middle">${n}</text>`;
+    });
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${k === "same" ? "Back to same" : name}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  const avg = (r) => (r.ch.length ? Stats.mean(r.ch.map((c) => c.d)) : null);
+  const list = rows.flatMap((r) => r.ch.map((c) => [c.p.id, c.x.type, LABEL_NAME[r.lab], c.x.first, c.x.rating, sign(c.d).replace(".00", ""), c.x.changes]));
+  return chartCard("c-changes", title,
+    "Every rating someone changed, comparing the first rating they picked with their final one. Changes happen with the Back button or Edit on the review page.",
+    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, title, g) +
+    `<p class="muted small" style="margin:6px 0 0">${rows.map((r) => `${LABEL_NAME[r.lab]}: ${r.ch.length} of ${r.rated} ratings changed, average change ${r.ch.length ? sign(avg(r)) : "–"}`).join(". ")}.</p>` +
+    numsTable(["Label", "Ratings", "Changed", "Went up", "Went down", "Back to same", "Average change"],
+      rows.map((r) => [LABEL_NAME[r.lab], r.rated, r.ch.length, r.up.length, r.down.length, r.same.length, r.ch.length ? sign(avg(r)) : "–"])) +
+    numsTable(["Person", "Type", "Label", "First", "Final", "Change", "Times changed"], list).replace("Show the numbers", "Show every change"));
+}
+
+/* scatter plot with a trend line for each series; points: {x, y, lab, tip} */
+function scatter(id, title, sub, pts, o) {
+  const W = 420, H = 280, L = 40, R = 12, T = 12, B = 42;
+  const xs = pts.map((d) => d.x);
+  let xMax = Math.max(o.xMin + 1, ...xs), clipped = 0;
+  if (o.clip) {
+    const q95 = Stats.quantile(xs, 0.95);
+    if (xMax > q95 * 2) { xMax = q95 * 1.5; clipped = xs.filter((v) => v > xMax).length; }
+  }
+  const pad = o.pad || 0, x = scale(o.xMin - pad, xMax + pad, L + 4, W - R), y = scale(o.yMin, o.yMax, H - B, T);
+  let g = yAxis(o.yTicks, y, L, W - R, o.yFmt);
+  niceTicks(o.xMin, xMax, 6).filter((t) => !o.xInt || Number.isInteger(t)).forEach((t) => {
+    g += `<text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="var(--muted)"/>
+        <text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${esc(o.xName)}</text>`;
+  if (o.zeroLine) g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+  pts.forEach((d, i) => {
+    const jx = o.jitterX ? (((i * 0.618034) % 1) - 0.5) * o.jitterX : 0, jy = o.jitterY ? (((i * 0.381966) % 1) - 0.5) * o.jitterY : 0;
+    const cx = x(Math.min(d.x, xMax)) + jx, cy = y(d.y) + jy, col = d.lab ? COLOR[d.lab] : "var(--bar)";
+    g += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="${col}" fill-opacity="0.45"/>
+      <circle cx="${cx}" cy="${cy}" r="7" fill="transparent" data-tip="${esc(d.tip)}"/>`;
+  });
+  const fits = o.series.map((lab) => {
+    const sp = pts.filter((d) => (lab ? d.lab === lab : true));
+    const f = Stats.linreg(sp.map((d) => d.x), sp.map((d) => d.y));
+    if (sp.length >= 3 && isFinite(f.slope)) {
+      const x0 = o.xMin, x1 = xMax, c = (v) => Math.max(o.yMin, Math.min(o.yMax, v));
+      g += `<line x1="${x(x0)}" x2="${x(x1)}" y1="${y(c(f.intercept + f.slope * x0))}" y2="${y(c(f.intercept + f.slope * x1))}"
+        stroke="${lab ? COLOR[lab] : "var(--ink)"}" stroke-width="2.5" data-tip="${esc((lab ? LABEL_NAME[lab] + " trend: " : "Trend: ") + trendText(f, o.unitName, o.unit))}"/>`;
+    }
+    return { lab, f };
+  });
+  return chartCard(id, title, sub,
+    (o.series[0] ? legend(o.series.map((lab) => [COLOR[lab], LABEL_NAME[lab] + " (line = trend)"])) : "") +
+    svg(W, H, title, g) +
+    `<p class="muted small" style="margin:6px 0 0">${fits.map((t) => `${t.lab ? LABEL_NAME[t.lab] + " trend" : "Trend"}: ${trendText(t.f, o.unitName, o.unit)}`).join(".<br>")}.` +
+    `${clipped ? `<br>${clipped} very long time${clipped === 1 ? " is" : "s are"} drawn at the right edge (still counted in the trend).` : ""}</p>` +
+    numsTable(["Line", "n", "Slope", "r"], fits.map((t) => [t.lab ? LABEL_NAME[t.lab] : "All", t.f.n, fmt(t.f.slope, 3), fmt(t.f.r)])));
+}
+
+/* 8. going back vs each person's difference */
+function chartBackVsDiff(people) {
+  const title = "Going back vs. each person's difference";
+  const ps = people.filter((p) => p.diff !== null);
+  if (ps.length < 2) return chartCard("c-backdiff", title, "", `<div class="empty">Not enough people yet.</div>`);
+  const ext = Math.max(2, Math.ceil(Math.max(...ps.map((p) => Math.abs(p.diff)))));
+  return scatter("c-backdiff", title,
+    "One dot per person. Above the dashed line = rated the “Person” pieces higher. The line shows whether people who went back more had a bigger or smaller gap.",
+    ps.map((p) => ({ x: p.back, y: p.diff, tip: `${p.id}: went back ${p.back} time${p.back === 1 ? "" : "s"}, difference ${sign(p.diff)}` })),
+    { xMin: 0, xInt: true, xName: "times they went back (Back button or Edit)", unitName: "time going back", unit: 1,
+      yMin: -ext, yMax: ext, yTicks: niceTicks(-ext, ext, 6), yFmt: (t) => (t > 0 ? "+" : "") + t, zeroLine: true, jitterX: 14, pad: 0.3, series: [null] });
+}
+
+/* 9. seconds on a piece vs the rating it got, by label */
+function chartTimeVsRating(people) {
+  const title = "Time spent vs. rating";
+  const pts = [];
+  people.forEach((p) => p.pieces.forEach((x) => {
+    if (x.rating !== null && x.secs !== null && x.visits > 0) pts.push({ x: x.secs, y: x.rating, lab: x.label, tip: `${p.id}, ${x.type}, ${LABEL_NAME[x.label]}: ${fmt(x.secs, 1)} s, rated ${x.rating}` });
+  }));
+  if (pts.length < 2) return chartCard("c-timerating", title, "", `<div class="empty">Not enough ratings yet.</div>`);
+  return scatter("c-timerating", title,
+    "One dot per rated piece. If a line goes up, people who spent longer on a piece tended to rate it higher.",
+    pts, { xMin: 0, clip: true, xName: "seconds spent on the piece", unitName: "seconds", unit: 10,
+      yMin: 1, yMax: 10, yTicks: [2, 4, 6, 8, 10], jitterY: 8, series: ["AI", "Person"] });
+}
+
 /* ===================== sections ===================== */
 function countsSection() {
   const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
@@ -734,7 +859,10 @@ function graphsSection() {
   const ps = shown();
   return `<section class="card" id="graphs"><h2>Graphs</h2>
     <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details.</p>
-    <div class="charts">${chartByLabel(ps)}${chartByType(ps)}${chartDiffs(ps)}${chartSecs(ps)}${chartByAiUse(ps)}${chartBack(ps)}</div></section>`;
+    <div class="charts">${chartByLabel(ps)}${chartByType(ps)}${chartDiffs(ps)}${chartSecs(ps)}${chartByAiUse(ps)}${chartBack(ps)}</div>
+    <h3 style="margin-top:24px">Extra patterns</h3>
+    <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label was assigned at random.</p>
+    <div class="charts">${chartChanges(ps)}${chartBackVsDiff(ps)}${chartTimeVsRating(ps)}</div></section>`;
 }
 
 function tableCols() { return D.headers.concat(["difference"]); }
