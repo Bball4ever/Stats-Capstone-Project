@@ -177,7 +177,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.7"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.8"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -396,7 +396,21 @@ const Stats = (function () {
       return { b: bj, se, t, p: se ? tTwoSided(t, df) : (bj === 0 ? 1 : 0) };
     }) };
   }
-  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg, welch, rank, spearman, signFlip, ols };
+  // standard Normal: P(Z <= z), from erf (Abramowitz & Stegun 7.1.26, accurate to about 1e-7)
+  function normcdf(z) {
+    const x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x);
+    const erf = 1 - t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * Math.exp(-x * x);
+    return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+  }
+  // two-proportion z-test (pooled), and a 95% CI for the difference (unpooled)
+  function twoPropZ(x1, n1, x2, n2) {
+    if (!n1 || !n2) return { diff: NaN, z: NaN, p: NaN, lo: NaN, hi: NaN };
+    const p1 = x1 / n1, p2 = x2 / n2, pp = (x1 + x2) / (n1 + n2), diff = p1 - p2;
+    const se0 = Math.sqrt(pp * (1 - pp) * (1 / n1 + 1 / n2)), se = Math.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2);
+    const z = se0 ? diff / se0 : NaN;
+    return { diff, z, p: se0 ? 2 * (1 - normcdf(Math.abs(z))) : NaN, lo: Math.max(-1, diff - 1.96 * se), hi: Math.min(1, diff + 1.96 * se) };
+  }
+  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg, welch, rank, spearman, signFlip, ols, normcdf, twoPropZ };
 })();
 window.Stats = Stats;
 
@@ -1071,7 +1085,7 @@ function chartChanges(people) {
 function scatter(id, title, sub, pts, o) {
   const W = 420, H = 280, L = 40, R = 12, T = 12, B = 42;
   const xs = pts.map((d) => d.x);
-  let xMax = Math.max(o.xMin + 1, ...xs), clipped = 0;
+  let xMax = o.fixedMax || Math.max(o.xMin + 1, ...xs), clipped = 0;
   if (o.clip) {
     const q95 = Stats.quantile(xs, 0.95);
     if (xMax > q95 * 2) { xMax = q95 * 1.5; clipped = xs.filter((v) => v > xMax).length; }
@@ -1736,6 +1750,96 @@ Object.assign(V, {
   ageaidiff: (ps) => { const { fit } = ageAiModel(ps); if (!fit) return pill("none", "Not enough data to test yet"); return vTest(fit.terms[1].p, 2, { prefix: "Age, with AI use held the same", assoc: true }) + vTest(fit.terms[2].p, 2, { prefix: "AI use, with age held the same", assoc: true }); }
 });
 
+/* ===================== did quitting differ by group? and generous vs. harsh raters ===================== */
+// Who counts: finished, or likely quit. People who are still going haven't decided yet, so they're left out.
+function attritionGroups() {
+  return ["A", "B"].map((g) => {
+    const ps = D.people.filter((p) => p.group === g), fin = ps.filter((p) => p.finished).length, quit = ps.filter((p) => !p.finished && p.quiet).length;
+    return { g, fin, quit, n: fin + quit, going: ps.length - fin - quit, rate: fin + quit ? fin / (fin + quit) : NaN };
+  });
+}
+function chartAttrition() {
+  const title = "Did people quit more in one group?";
+  const gs = attritionGroups();
+  if (!gs.some((x) => x.n)) return chartCard("c-attrition", title, "", `<div class="empty">No one has finished or quit yet.</div>`);
+  const z = Stats.twoPropZ(gs[0].fin, gs[0].n, gs[1].fin, gs[1].n);
+  const W = 420, H = 250, L = 40, R = 12, T = 16, B = 46;
+  const y = scale(0, 1, H - B, T), band = (W - L - R) / 2, bw = 70;
+  let g = yAxis([0, 0.25, 0.5, 0.75, 1], y, L, W - R, (t) => Math.round(t * 100) + "%");
+  gs.forEach((x, i) => {
+    const cx = L + band * i + band / 2;
+    if (x.n) {
+      const se = Math.sqrt(x.rate * (1 - x.rate) / x.n), ci = [x.rate - 1.96 * se, x.rate + 1.96 * se];
+      g += `<path d="${barPath(cx - bw / 2, y(0), bw, y(x.rate))}" fill="var(--accent)" fill-opacity="0.85"
+          data-tip="Group ${x.g}: ${x.fin} of ${x.n} finished (${pct(x.fin, x.n)}), 95% CI ${Math.round(Math.max(0, ci[0]) * 100)}% to ${Math.round(Math.min(1, ci[1]) * 100)}%"/>` +
+        whisker(cx, y, ci, 0, 1, 6) + `<text class="val" x="${cx + bw / 2 + 6}" y="${y(x.rate) + 4}">${pct(x.fin, x.n)}</text>`;
+    }
+    g += `<text x="${cx}" y="${H - B + 16}" text-anchor="middle" style="fill:var(--ink)">Group ${x.g}</text>
+      <text x="${cx}" y="${H - B + 32}" text-anchor="middle">${x.fin} of ${x.n} finished</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  const going = gs[0].going + gs[1].going;
+  return chartCard("c-attrition", title,
+    `The share of people in each group who finished, out of everyone who either finished or quit. This always counts everyone who started, even when the dashboard is showing “Finished” only.${going ? ` ${plural(going, "person")} still going ${going === 1 ? "isn't" : "aren't"} counted yet.` : ""} Black lines are 95% confidence intervals.`,
+    svg(W, H, title, g) +
+    numsTable(["Group", "Started", "Finished", "Likely quit", "Still going", "Finished %"], gs.map((x) => ["Group " + x.g, x.fin + x.quit + x.going, x.fin, x.quit, x.going, x.n ? pct(x.fin, x.n) : "–"])) +
+    numsTable(["Comparison", "Difference (A − B)", "95% CI", "z", "p-value"], [["Finished %, Group A − Group B",
+      isFinite(z.diff) ? sign(z.diff * 100, 0) + " points" : "–", isFinite(z.lo) ? `${Math.round(z.lo * 100)} to ${Math.round(z.hi * 100)} points` : "–", fmt(z.z), pText(z.p)]],
+      "Show the two-proportion z-test"));
+}
+function explainAttrition() {
+  const gs = attritionGroups(), [a, b] = gs;
+  if (!a.n || !b.n) return [`Both groups need someone who finished or quit before they can be compared.`];
+  const z = Stats.twoPropZ(a.fin, a.n, b.fin, b.n);
+  const small = [a.fin, a.n - a.fin, b.fin, b.n - b.fin].some((c) => c < 10);
+  return [
+    `<strong>What it shows:</strong> in Group A, ${a.fin} of ${a.n} (${pct(a.fin, a.n)}) finished; in Group B, ${b.fin} of ${b.n} (${pct(b.fin, b.n)}) finished.`,
+    !isFinite(z.p) ? `There isn't enough variety yet to test this (for example, everyone finished).` :
+      z.p < 0.05 ? `<strong>Statistically significant difference</strong> (${pEq(z.p)}): one group quit more often than the other. That's a warning sign. If, say, people who disliked the pieces labeled “AI” tended to quit, the people who finished aren't a fair comparison anymore. Mention this as a limitation in your write-up.`
+                 : `<strong>No significant difference</strong> (${pEq(z.p)}): both groups quit at about the same rate, so quitting probably didn't bias your results. That's good news for your experiment, and worth one sentence in your write-up.`,
+    small ? `<strong>Careful:</strong> the z-test wants at least 10 people who finished and 10 who quit in each group (the “large counts” condition). You don't have that yet, so treat the p-value as rough.` : `The “large counts” condition (at least 10 finished and 10 quit in each group) is met.`,
+    `Why it matters: the coin flip makes the two groups alike at the start. If people quit differently in the two groups, the groups might not be alike at the end, and that's what you're comparing.`
+  ];
+}
+
+function chartGenerous(people) {
+  const title = "Generous vs. harsh raters";
+  const ps = both(people).filter((p) => p.aiRatings.length + p.personRatings.length);
+  if (ps.length < 2) return chartCard("c-generous", title, "", `<div class="empty">Not enough people yet.</div>`);
+  const overall = (p) => Stats.mean(p.aiRatings.concat(p.personRatings));
+  const ext = Math.max(2, Math.ceil(Math.max(...ps.map((p) => Math.abs(p.diff)))));
+  return scatter("c-generous", title,
+    "One dot per person. Left = a harsh rater (low ratings overall), right = a generous rater. Above the dashed line = rated the “Person” pieces higher. The line shows whether generous or harsh raters were more affected by the label.",
+    ps.map((p) => ({ x: overall(p), y: p.diff, tip: `${p.id}: average rating ${fmt(overall(p))}, difference ${sign(p.diff)}` })),
+    { xMin: 1, xName: "the person's average rating across all 8 pieces", unitName: "point of average rating", unit: 1, xLabel: "Average rating", yLabel: "Difference",
+      yMin: -ext, yMax: ext, yTicks: niceTicks(-ext, ext, 6), yFmt: (t) => (t > 0 ? "+" : "") + t, zeroLine: true, series: [null], fixedMax: 10 });
+}
+function explainGenerous(people) {
+  const ps = both(people);
+  if (ps.length < 3) return [];
+  const xs = ps.map((p) => Stats.mean(p.aiRatings.concat(p.personRatings))), f = Stats.linreg(xs, ps.map((p) => p.diff));
+  const top = ps.filter((p, i) => xs[i] >= 8.5).length;
+  return [
+    `<strong>What it shows:</strong> each extra point of overall average rating goes with ${explainFit(f, "a person's average rating", "the difference")}`,
+    Math.abs(f.r) < 0.1 ? `In other words: generous and harsh raters were about equally affected by the label.` :
+      `In other words: ${f.slope > 0 ? "<strong>generous</strong> raters" : "<strong>harsh</strong> raters"} tended to show a bigger gap in favor of the “Person” label${f.p < 0.05 ? "." : ", but the pattern could easily be luck."}`,
+    top ? `<strong>Watch the ceiling:</strong> ${plural(top, "person")} averaged 8.5 or more. Someone who rates almost everything 9 or 10 has little room to rate “Person” pieces higher, which can pull their difference toward 0.` : "",
+    `This is <strong>association, not causation</strong>: people weren't assigned to be generous or harsh.`,
+    smallN(f.n)
+  ];
+}
+Object.assign(V, {
+  attrition: () => {
+    const [a, b] = attritionGroups();
+    if (!a.n || !b.n) return pill("none", "Not enough data to test yet");
+    const z = Stats.twoPropZ(a.fin, a.n, b.fin, b.n);
+    if (!isFinite(z.p)) return pill("none", "Not enough variety to test yet");
+    return z.p < 0.05 ? pill("luck", `⚠ The groups finished at significantly different rates (${pEq(z.p)}): quitting could bias the results`)
+                      : pill("sig", `✓ No significant difference in who finished (${pEq(z.p)}): quitting probably didn't bias the results`);
+  },
+  generous: (ps) => { const b = both(ps), f = Stats.linreg(b.map((p) => Stats.mean(p.aiRatings.concat(p.personRatings))), b.map((p) => p.diff)); return vTest(f.p, f.n - 1, { prefix: "Trend", assoc: true }); }
+});
+
 /* ===================== sections ===================== */
 function countsSection() {
   const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
@@ -1781,7 +1885,9 @@ function graphsSection() {
     <h3 style="margin-top:18px">The label effect</h3>
     <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps), () => V.label(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps), () => V.label(ps))}${withExplain(chartSim(ps), () => explainSim(ps), () => V.sim(ps))}${withExplain(chartBox(ps), () => explainBoxplot(ps), () => V.box(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps), () => V.group(ps))}${withExplain(chartByType(ps), () => explainTypes(ps), () => V.type(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps), () => V.piece(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps), () => V.position(ps))}${withExplain(chartDist(ps), () => explainDist(ps), V.dist)}</div>
     <h3 style="margin-top:24px">Who it affected most</h3>
-    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS), () => V.choice(ps, (p) => p.aiUse, AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)), () => V.choice(ps, (p) => p.age, AGE_OPTIONS.slice(0, 6)))}${withExplain(chartAgeAi(ps), () => explainAgeAi(ps), () => V.ageai(ps))}${withExplain(chartAgeAiDiff(ps), () => explainAgeAiDiff(ps), () => V.ageaidiff(ps))}</div>
+    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS), () => V.choice(ps, (p) => p.aiUse, AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)), () => V.choice(ps, (p) => p.age, AGE_OPTIONS.slice(0, 6)))}${withExplain(chartAgeAi(ps), () => explainAgeAi(ps), () => V.ageai(ps))}${withExplain(chartAgeAiDiff(ps), () => explainAgeAiDiff(ps), () => V.ageaidiff(ps))}${withExplain(chartGenerous(ps), () => explainGenerous(ps), () => V.generous(ps))}</div>
+    <h3 style="margin-top:24px">Checking the experiment</h3>
+    <div class="charts">${withExplain(chartAttrition(), () => explainAttrition(), V.attrition)}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
     <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
     <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps), () => V.secs(ps))}${withExplain(chartBack(ps), () => explainBack(ps), vNoTest)}${withExplain(chartChanges(ps), () => explainChanges(ps), () => V.changes(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps), () => V.backdiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps), () => V.timerating(ps))}</div></section>`;

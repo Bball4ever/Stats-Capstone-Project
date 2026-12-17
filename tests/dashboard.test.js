@@ -97,7 +97,7 @@ test("demo data: every section, chart and table renders with no console errors",
   assert.equal(await page.locator(".tile").count(), 6);
   assert.equal(await page.locator(".funnel .track").count(), 11);
   assert.ok(await page.locator("#quitters tbody tr").count() > 0, "quitter list");
-  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff"]) {
+  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff", "c-generous", "c-attrition"]) {
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
@@ -242,6 +242,11 @@ test("opening the Sheet's CSV: one row per person, junk skipped, nothing runs, n
   assert.deepEqual([shown.n, shown.mean, shown.sd, shown.se, shown.t, shown.df, shown.p],
     ["2", "-0.2500", "0.3536", "0.2500", "-1.0000", "1", "0.5000"]);
 
+  // Quitting check, which always counts everyone: Group A 1 of 1 finished, Group B 1 of 2 (p_bbbb2222 quit).
+  //   pooled p = 2/3, SE = sqrt(2/9 x (1 + 1/2)) = 0.577, z = 0.5 / 0.577 = 0.87, p = 2 x (1 - 0.8068) = 0.386
+  assert.deepEqual(await page.$$eval("#c-attrition details.nums", (ds) => [...ds[1].querySelectorAll("tbody td")].map((td) => td.textContent)),
+    ["Finished %, Group A − Group B", "+50 points", "-19 to 100 points", "0.87", "0.386"]);
+  assert.match(await page.textContent("#c-attrition .verdict"), /✓ No significant difference in who finished \(p = 0\.386\)/);
   // Loading newer answers replaces the data.
   await page.click("#more");
   await page.setInputFiles("#file", sheetCSV("newer.csv", [fullSave("p_dddd4444", "A", 1, "finished", all8)]));
@@ -347,6 +352,12 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
   assert.equal((await marks("c-type")).length, 4);
   assert.deepEqual(await marks("c-age"), ["–", "✗", "–", "–", "–", "–", "–"]);
   assert.deepEqual(await badges("c-back"), ["none: No test here: this graph just describes what people did"]);
+  // Generous vs harsh: (average rating, difference) = (6.5, -0.5), (5, 0), (6, 6).
+  //   Sxy = 0.6667, Sxx = 1.1667 -> slope 0.571; r = 0.6667 / sqrt(1.1667 x 26.1667) = 0.12
+  const gen = (await nums("c-generous"))[0];
+  assert.deepEqual([gen[0], gen[1], gen[2], gen[9]], ["All", "3", "0.571", "0.12"]);
+  // Everyone here finished, so there's nothing to compare in the quitting check.
+  assert.deepEqual(await badges("c-attrition"), ["none: Not enough variety to test yet"]);
   // 4. Groups. A: -0.5 and 0 -> mean -0.25, SD 0.35, SE 0.25, CI -0.25 ± 12.706 x 0.25, t = -1, p = 0.5, d = -0.25/0.354 = -0.71. B: only 6.
   assert.deepEqual(await nums("c-group"), [
     ["Group A", "2", "-0.25", "0.35", "0.25", "-3.43 to 2.93", "-0.25", "-0.50", "0.00", "-1.00", "1", "0.500", "-0.71"],

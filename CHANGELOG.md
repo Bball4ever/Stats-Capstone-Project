@@ -12,6 +12,10 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: quitting check and generous vs. harsh raters (version 2.8)
+- **Did people quit more in one group?** (new "Checking the experiment" section): the share of each group who finished, out of everyone who finished or quit, with a two-proportion z-test. It always counts everyone, even when showing "Finished" only. A green badge means quitting probably didn't bias the results; an amber warning means it might have.
+- **Generous vs. harsh raters**: each person's overall average rating vs. their difference, with a trend line and a note about the ceiling (people who rate everything 9 or 10).
+
 ### Dashboard: 5 more graphs (version 2.7)
 - **Simulation test**: re-flips each person's Group A/B coin (which swaps all their labels) to show what results look like if the label didn't matter, and where your real result falls. Exact (every possible coin flip) for up to 14 people, otherwise 10,000 simulations. Its p-value doesn't need the data to be bell-shaped.
 - **Boxplot of each person's difference**, with the five-number summary, outliers, and a check of the t-test's Normal / large sample condition.
