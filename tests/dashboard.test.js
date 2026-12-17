@@ -97,7 +97,7 @@ test("demo data: every section, chart and table renders with no console errors",
   assert.equal(await page.locator(".tile").count(), 6);
   assert.equal(await page.locator(".funnel .track").count(), 11);
   assert.ok(await page.locator("#quitters tbody tr").count() > 0, "quitter list");
-  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age"]) {
+  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff"]) {
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
@@ -363,6 +363,55 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
   assert.deepEqual(pieces[0].slice(0, 5), ["Little brother", "Joke", "AI label", "2", "5.50"]);
   assert.deepEqual(pieces[1].slice(0, 5), ["Little brother", "Joke", "Person label", "1", "9.00"]);
   assert.equal(pieces.length, 16);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("simulation, boxplot, rating spread, and age vs. AI use (numbers worked by hand)", async () => {
+  const { page, errors, context } = await openDash(createForm());
+  // Group A: AI pieces are #0, 2, 5, 7. Rating AI pieces 5 and Person pieces 5 + k gives a difference of exactly k.
+  const r = (k) => [5, 5 + k, 5, 5 + k, 5 + k, 5, 5 + k, 5];
+  const who = [ // age, AI use, difference
+    ["Under 18", "Never", 2], ["18 to 24", "A few times a month or less", 1], ["25 to 34", "About once a week", 1],
+    ["35 to 49", "Every day", 0], ["50 to 64", "A few times a week", -1]];
+  await page.setInputFiles("#file", sheetCSV("ageai.csv", who.map(([age, ai, k], i) => fullSave("p_age0000" + i, "A", 1, "finished", r(k), { age_range: age, ai_use: ai }))));
+  await page.waitForSelector("#c-sim");
+  const nums = (id, n) => page.$$eval(`#${id} details.nums`, (ds, n) => [...ds[n].querySelectorAll("tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)), n || 0);
+  const badges = (id) => page.$$eval(`#${id} .verdict`, (vs) => vs.map((v) => v.textContent));
+
+  // Simulation: differences 2, 1, 1, 0, -1 (mean 0.6, sum 3). With 5 people there are 2^5 = 32 possible coin flips.
+  // Sums ±2 ±1 ±1 ±1 (the 0 doubles each): |sum| >= 3 for 5, 3, -3, -5 = 1 + 3 + 3 + 1 = 8 of 16, so 16 of 32, p = 0.5.
+  assert.deepEqual((await nums("c-sim"))[0], ["Every possible coin flip (exact)", "32", "16", "0.500"]);
+  assert.match(await page.textContent("#c-sim"), /16 of 32 \(50%\)/);
+  assert.deepEqual(await badges("c-sim"), ["Simulation: ✗ Not statistically significant (p = 0.500): could be just luck"]);
+  // Boxplot: sorted -1, 0, 1, 1, 2 -> Q1 0, median 1, Q3 1, IQR 1, fences -1.5 to 2.5, no outliers; skewness -0.40.
+  assert.deepEqual((await nums("c-box"))[0], ["-1.00", "0.00", "1.00", "1.00", "2.00", "1.00", "0.60", "1.14", "-0.40", "-1.50 to 2.50", "none"]);
+  assert.deepEqual(await badges("c-box"), ["✓ n = 5 is under 30, but no outliers and roughly symmetric, so the Normal condition looks OK"]);
+  // Rating spread: every AI-labeled rating is 5 (20 of them); Person-labeled: 7, 6, 6, 5, 4 four times each.
+  const dist = await nums("c-dist");
+  assert.deepEqual(dist[4], ["5", "20", "100%", "4", "20%"]);
+  assert.deepEqual(dist[5], ["6", "0", "0%", "8", "40%"]);
+  assert.deepEqual([dist[3][3], dist[6][3]], ["4", "4"]);
+  // Age vs AI use: ages ranked 1-5, AI use codes 0, 1, 2, 4, 3 -> ranks 1, 2, 3, 5, 4.
+  // Spearman r = 1 - 6 x (0 + 0 + 0 + 1 + 1) / (5 x 24) = 0.90, t = 0.9 x sqrt(3 / 0.19) = 3.58, df 3.
+  const corr = (await nums("c-ageai", 1))[0];
+  assert.deepEqual(corr.slice(0, 5), ["Age vs. AI use", "5", "0.90", "3.58", "3"]);
+  assert.ok(Math.abs(Number(corr[5]) - 0.037) < 0.002, "p for t = 3.58 with df 3 is about 0.037: " + corr[5]);
+  assert.equal((await nums("c-ageai"))[7][6], "5", "total");
+  // Multiple regression: difference ~ age + AI use (checked separately with numpy):
+  // intercept 1.97, age -0.84 (SE 0.26, t -3.27), AI use +0.16 (SE 0.26, t 0.61), df 2, R² 0.95.
+  // With df = 2, p = 1 - |t| / sqrt(t² + 2): age 0.082, AI use 0.603.
+  assert.deepEqual(await nums("c-ageaidiff"), [
+    ["Intercept", "+1.97", "0.28", "7.03", "2", "0.020"],
+    ["Age (per step up, with AI use held the same)", "-0.84", "0.26", "-3.27", "2", "0.082"],
+    ["AI use (per step up, with age held the same)", "+0.16", "0.26", "0.61", "2", "0.603"],
+    ["R² (share of the spread explained)", "0.95", "", "", "", ""]
+  ]);
+  assert.deepEqual(await badges("c-ageaidiff"), [
+    "Age, with AI use held the same: ✗ Not statistically significant (p = 0.082): could be just luck",
+    "AI use, with age held the same: ✗ Not statistically significant (p = 0.603): could be just luck"
+  ]);
+  assert.match(await page.textContent("#c-ageaidiff"), /\+2\.0 \(1\)/, "Under 18 / Never square shows +2.0 with 1 person");
   assert.deepEqual(errors, []);
   await context.close();
 });

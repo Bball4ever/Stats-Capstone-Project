@@ -177,7 +177,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.6"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.7"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -343,7 +343,60 @@ const Stats = (function () {
     const t = diff / se, ts = tinv(0.975, df);
     return { na, nb, diff, se, df, t, p: tTwoSided(t, df), lo: diff - ts * se, hi: diff + ts * se };
   }
-  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg, welch };
+  // ranks, with tied values sharing the average of their ranks
+  function rank(a) {
+    const idx = a.map((v, i) => [v, i]).sort((x, y) => x[0] - y[0]), r = Array(a.length);
+    for (let i = 0; i < idx.length;) {
+      let j = i;
+      while (j + 1 < idx.length && idx[j + 1][0] === idx[i][0]) j++;
+      for (let k = i; k <= j; k++) r[idx[k][1]] = (i + j) / 2 + 1;
+      i = j + 1;
+    }
+    return r;
+  }
+  // Spearman rank correlation, with the usual t-test (H0: no relationship)
+  function spearman(xs, ys) { const f = linreg(rank(xs), rank(ys)); return { n: f.n, r: f.r, t: f.t, p: f.p }; }
+  // Randomization test for paired differences: each person's group (A/B) is re-flipped, which flips the sign of
+  // their difference. Exact (every possibility) for up to 14 people, otherwise a seeded simulation.
+  function signFlip(d, sims, seed) {
+    const n = d.length, obs = mean(d), means = [];
+    if (n <= 14) {
+      for (let m = 0; m < 1 << n; m++) { let s = 0; for (let i = 0; i < n; i++) s += (m >> i) & 1 ? -d[i] : d[i]; means.push(s / n); }
+    } else {
+      let a = seed >>> 0;
+      const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      for (let k = 0; k < sims; k++) { let s = 0; for (let i = 0; i < n; i++) s += rnd() < 0.5 ? -d[i] : d[i]; means.push(s / n); }
+    }
+    const count = means.filter((m) => Math.abs(m) >= Math.abs(obs) - 1e-9).length;
+    return { obs, means, count, total: means.length, p: count / means.length, exact: n <= 14 };
+  }
+  // least-squares regression with several predictors (rows of X don't include the 1 for the intercept)
+  function ols(X, y) {
+    const n = y.length, k = (X[0] || []).length + 1;
+    if (n <= k) return null;
+    const A = X.map((r) => [1, ...r]);
+    const M = Array.from({ length: k }, (_, i) => Array.from({ length: 2 * k }, (_, j) => (j < k ? A.reduce((s, r) => s + r[i] * r[j], 0) : j - k === i ? 1 : 0)));
+    for (let c = 0; c < k; c++) { // Gauss-Jordan inverse of X'X
+      let piv = c;
+      for (let r = c + 1; r < k; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      if (Math.abs(M[piv][c]) < 1e-10) return null; // a predictor doesn't vary (or two are the same)
+      [M[c], M[piv]] = [M[piv], M[c]];
+      const d = M[c][c];
+      for (let j = 0; j < 2 * k; j++) M[c][j] /= d;
+      for (let r = 0; r < k; r++) if (r !== c) { const f = M[r][c]; for (let j = 0; j < 2 * k; j++) M[r][j] -= f * M[c][j]; }
+    }
+    const inv = M.map((r) => r.slice(k)), Xty = Array.from({ length: k }, (_, i) => A.reduce((s, r, q) => s + r[i] * y[q], 0));
+    const b = inv.map((r) => r.reduce((s, v, j) => s + v * Xty[j], 0));
+    const my = mean(y);
+    let sse = 0, sst = 0;
+    A.forEach((r, q) => { const e = y[q] - r.reduce((s, v, j) => s + v * b[j], 0); sse += e * e; sst += (y[q] - my) * (y[q] - my); });
+    const df = n - k, s2 = sse / df;
+    return { n, df, r2: sst ? 1 - sse / sst : NaN, terms: b.map((bj, j) => {
+      const se = Math.sqrt(s2 * inv[j][j]), t = se ? bj / se : NaN;
+      return { b: bj, se, t, p: se ? tTwoSided(t, df) : (bj === 0 ? 1 : 0) };
+    }) };
+  }
+  return { mean, sd, quantile, lgamma, ibeta, tcdf, tTwoSided, tinv, pairedT, ci95, skew, outliers, linreg, welch, rank, spearman, signFlip, ols };
 })();
 window.Stats = Stats;
 
@@ -1421,6 +1474,268 @@ function explainTimeRating(people) {
   ];
 }
 
+/* ===================== more graphs: simulation, boxplot, rating spread, age × AI use ===================== */
+const AGE_ORDER = AGE_OPTIONS.slice(0, 6); // "Prefer not to say" has no order
+const AGE_LABEL = ["Under 18", "18–24", "25–34", "35–49", "50–64", "65+"];
+
+/* simulation (randomization) test */
+function chartSim(people) {
+  const title = "Simulation: could the difference be just luck?";
+  const d = both(people).map((p) => p.diff);
+  if (d.length < 2) return chartCard("c-sim", title, "", `<div class="empty">Not enough people yet.</div>`);
+  const r = Stats.signFlip(d, 10000, 20261217);
+  const obs = r.obs, ext = Math.max(0.5, Math.abs(obs) * 1.15, ...r.means.map(Math.abs));
+  const nb = 31, w = (2 * ext) / nb, counts = Array(nb).fill(0);
+  r.means.forEach((m) => { counts[Math.max(0, Math.min(nb - 1, Math.floor((m + ext) / w)))]++; });
+  const W = 420, H = 260, L = 40, R = 12, T = 22, B = 40;
+  const x = scale(-ext, ext, L, W - R), top = Math.max(...counts) * 1.1 || 1, y = scale(0, top, H - B, T);
+  let g = yAxis(niceTicks(0, top, 4).filter((t) => Number.isInteger(t)), y, L, W - R);
+  counts.forEach((c, i) => {
+    const lo = -ext + i * w, mid = lo + w / 2, tail = Math.abs(mid) >= Math.abs(obs) - w / 2 && obs !== 0;
+    if (c) g += `<path d="${barPath(x(lo) + 0.5, y(0), Math.max(1, x(lo + w) - x(lo) - 1), y(c))}" fill="${tail ? "var(--accent)" : "var(--neutral)"}" fill-opacity="${tail ? 0.9 : 0.55}"
+      data-tip="${c} ${r.exact ? "of the possible coin-flip results" : "shuffles"} gave a difference between ${fmt(lo)} and ${fmt(lo + w)}"/>`;
+  });
+  niceTicks(-ext, ext, 6).forEach((t) => { g += `<text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t > 0 ? "+" + t : t}</text>`; });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>
+    <text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">average difference if the label didn't matter</text>`;
+  [obs, -obs].forEach((v, i) => {
+    if (i && obs === 0) return;
+    g += `<line x1="${x(v)}" x2="${x(v)}" y1="${T - 6}" y2="${y(0)}" stroke="${i ? "var(--muted)" : diffColor(obs)}" stroke-width="${i ? 1.5 : 3}" ${i ? 'stroke-dasharray="4 3"' : ""}/>`;
+  });
+  g += `<text class="val" x="${x(obs)}" y="${T - 10}" text-anchor="${obs > ext * 0.5 ? "end" : obs < -ext * 0.5 ? "start" : "middle"}" style="fill:${diffColor(obs)}">your result ${sign(obs)}</text>`;
+  const t = Stats.pairedT(d);
+  return chartCard("c-sim", title,
+    `${r.exact ? `Every possible way the coin flips could have gone (${r.total.toLocaleString()} of them)` : `${r.total.toLocaleString()} pretend surveys`}: each person's group is re-flipped at random, which swaps all of their labels. That's what the results would look like if the label made no difference. Dark bars are at least as far from 0 as your real result.`,
+    legend([["var(--neutral)", "closer to 0 than yours"], ["var(--accent)", "at least as far from 0 as yours"]]) + svg(W, H, title, g) +
+    `<p class="muted small" style="margin:6px 0 0"><strong>${r.count.toLocaleString()} of ${r.total.toLocaleString()} (${pct(r.count, r.total)})</strong> were at least as far from 0 as your result, so the simulated p-value is <strong>${pText(r.p)}</strong>${r.exact ? " (exact: every possibility was checked)" : ""}. The t-test gave ${pText(t.p)}.</p>` +
+    numsTable(["Method", "Simulations", "At least as extreme", "p-value"], [
+      [r.exact ? "Every possible coin flip (exact)" : "Random coin flips (simulation)", r.total, r.count, pText(r.p)],
+      ["Paired t-test (for comparison)", "–", "–", pText(t.p)]
+    ]));
+}
+
+/* boxplot of each person's difference, to check the t-test's conditions */
+function boxCondition(d) {
+  const n = d.length, outs = Stats.outliers(d), sk = Stats.skew(d);
+  if (n >= 30) return { ok: true, text: `✓ Normal / large sample condition met: n = ${n} is 30 or more` };
+  if (!outs.length && Math.abs(sk) < 1) return { ok: true, text: `✓ n = ${n} is under 30, but no outliers and roughly symmetric, so the Normal condition looks OK` };
+  return { ok: false, text: `⚠ n = ${n} is under 30 and the data has ${outs.length ? plural(outs.length, "outlier") : "a strong skew"}: the t-test may be off, so lean on the simulation` };
+}
+function chartBox(people) {
+  const title = "Boxplot of each person's difference";
+  const ps = both(people), d = ps.map((p) => p.diff);
+  if (d.length < 2) return chartCard("c-box", title, "", `<div class="empty">Not enough people yet.</div>`);
+  const q1 = Stats.quantile(d, 0.25), med = Stats.quantile(d, 0.5), q3 = Stats.quantile(d, 0.75), iqr = q3 - q1;
+  const lf = q1 - 1.5 * iqr, hf = q3 + 1.5 * iqr, inside = d.filter((v) => v >= lf && v <= hf), outs = d.filter((v) => v < lf || v > hf);
+  const lo = Math.min(-2, Math.floor(Math.min(...d))), hi = Math.max(2, Math.ceil(Math.max(...d)));
+  const W = 420, H = 190, L = 14, R = 14, T = 14, B = 34, cy = 70, bh = 46;
+  const x = scale(lo, hi, L, W - R);
+  let g = `<line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+  niceTicks(lo, hi, hi - lo > 8 ? 6 : hi - lo).forEach((t) => { g += `<text x="${x(t)}" y="${H - B + 18}" text-anchor="middle">${t > 0 ? "+" + t : t}</text>`; });
+  g += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="var(--muted)"/>`;
+  const wl = Math.min(...inside), wh = Math.max(...inside);
+  g += `<g stroke="var(--ink)" stroke-width="1.5">
+      <line x1="${x(wl)}" x2="${x(q1)}" y1="${cy}" y2="${cy}"/><line x1="${x(q3)}" x2="${x(wh)}" y1="${cy}" y2="${cy}"/>
+      <line x1="${x(wl)}" x2="${x(wl)}" y1="${cy - 10}" y2="${cy + 10}"/><line x1="${x(wh)}" x2="${x(wh)}" y1="${cy - 10}" y2="${cy + 10}"/></g>
+    <rect x="${x(q1)}" y="${cy - bh / 2}" width="${Math.max(1, x(q3) - x(q1))}" height="${bh}" rx="4" fill="${diffColor(med)}" fill-opacity="0.25" stroke="var(--ink)" stroke-width="1.5"
+      data-tip="Middle half of people: ${sign(q1)} to ${sign(q3)} (IQR ${fmt(iqr)})"/>
+    <line x1="${x(med)}" x2="${x(med)}" y1="${cy - bh / 2}" y2="${cy + bh / 2}" stroke="var(--ink)" stroke-width="3" data-tip="Median ${sign(med)}"/>
+    <path d="M${x(Stats.mean(d))},${cy - 7} l7,7 l-7,7 l-7,-7 z" fill="var(--card)" stroke="var(--ink)" stroke-width="1.5" data-tip="Mean ${sign(Stats.mean(d))}"/>`;
+  outs.forEach((v) => { g += `<circle cx="${x(v)}" cy="${cy}" r="4.5" fill="none" stroke="var(--warn)" stroke-width="2" data-tip="Outlier: ${sign(v)}"/>`; });
+  ps.forEach((p, i) => {
+    const jy = cy + bh / 2 + 16 + (((i * 0.618034) % 1) - 0.5) * 16;
+    g += `<circle cx="${x(p.diff)}" cy="${jy}" r="3" fill="${diffColor(p.diff)}" fill-opacity="0.5"/>
+      <circle cx="${x(p.diff)}" cy="${jy}" r="6" fill="transparent" data-tip="${esc(p.id)}: ${sign(p.diff)}"/>`;
+  });
+  const five = [["Min", Math.min(...d)], ["Q1", q1], ["Median", med], ["Q3", q3], ["Max", Math.max(...d)]];
+  return chartCard("c-box", title,
+    "The box holds the middle half of people, the thick line is the median, ◇ is the mean, and the whiskers reach the furthest people who aren't outliers. Red circles are outliers (more than 1.5 × IQR past the box). Small dots underneath are each person.",
+    svg(W, H, title, g) +
+    `<p class="muted small" style="margin:6px 0 0">Five-number summary: ${five.map(([k, v]) => `${k} ${sign(v)}`).join(", ")}. IQR = ${fmt(iqr)}.</p>` +
+    numsTable(["Min", "Q1", "Median", "Q3", "Max", "IQR", "Mean", "SD", "Skewness", "Outlier fences", "Outliers"], [[
+      fmt(Math.min(...d)), fmt(q1), fmt(med), fmt(q3), fmt(Math.max(...d)), fmt(iqr), fmt(Stats.mean(d)), fmt(Stats.sd(d)), fmt(Stats.skew(d)),
+      ciText(lf, hf), outs.length ? outs.map((v) => sign(v)).join(", ") : "none"]]));
+}
+
+/* how the 1 to 10 scale was used, by label */
+function chartDist(people) {
+  const title = "How the 1 to 10 ratings were spread, by label";
+  const v = { AI: [], Person: [] };
+  people.forEach((p) => p.pieces.forEach((x) => { if (x.rating !== null) v[x.label].push(x.rating); }));
+  if (!v.AI.length && !v.Person.length) return chartCard("c-dist", title, "", `<div class="empty">No ratings yet.</div>`);
+  const share = (lab, r) => (v[lab].length ? v[lab].filter((z) => z === r).length / v[lab].length : 0);
+  const R10 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const top = Math.max(...R10.flatMap((r) => [share("AI", r), share("Person", r)])) * 1.12 || 1;
+  const W = 420, H = 250, L = 40, R = 8, T = 12, B = 36;
+  const y = scale(0, top, H - B, T), band = (W - L - R) / 10, bw = Math.min(14, band * 0.4);
+  let g = yAxis(niceTicks(0, top * 100, 4).map((t) => t / 100), y, L, W - R, (t) => Math.round(t * 100) + "%");
+  R10.forEach((r, i) => {
+    const cx = L + band * i + band / 2;
+    ["AI", "Person"].forEach((lab, li) => {
+      const s = share(lab, r), c = v[lab].filter((z) => z === r).length;
+      if (s) g += `<path d="${barPath(li === 0 ? cx - bw - 1 : cx + 1, y(0), bw, y(s))}" fill="${COLOR[lab]}" data-tip="Rated ${r} with the ${LABEL_NAME[lab]}: ${c} of ${v[lab].length} ratings (${Math.round(s * 100)}%)"/>`;
+    });
+    g += `<text x="${cx}" y="${H - B + 16}" text-anchor="middle">${r}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>
+    <text x="${(L + W - R) / 2}" y="${H - 2}" text-anchor="middle">rating</text>`;
+  return chartCard("c-dist", title,
+    "Bar height = the share of all ratings with that label that got that number, so the two labels are easy to compare even with different counts.",
+    legend([[COLOR.AI, `AI label (${v.AI.length} ratings)`], [COLOR.Person, `Person label (${v.Person.length} ratings)`]]) + svg(W, H, title, g) +
+    numsTable(["Rating", "AI count", "AI %", "Person count", "Person %"], R10.map((r) => [r, v.AI.filter((z) => z === r).length, Math.round(share("AI", r) * 100) + "%", v.Person.filter((z) => z === r).length, Math.round(share("Person", r) * 100) + "%"])) +
+    numsTable(["Label", ...STAT_HEAD], ["AI", "Person"].map((lab) => [LABEL_NAME[lab], ...statCells(v[lab])]), "Show the stats for every single rating"));
+}
+
+/* a grid with age down the side and AI use across the top */
+function ageAiGrid(cells, cellFn, title) {
+  const W = 420, L = 64, R = 6, T = 34, row = 30, H = T + row * AGE_OPTIONS.length + 6, cw = (W - L - R) / AI_USE_OPTIONS.length;
+  let g = `<text x="${L + (W - L - R) / 2}" y="10" text-anchor="middle" style="fill:var(--ink);font-weight:600">How often they use AI →</text>`;
+  AI_USE_SHORT.forEach((s, j) => { g += `<text x="${L + cw * j + cw / 2}" y="${T - 8}" text-anchor="middle">${esc(s)}</text>`; });
+  AGE_OPTIONS.forEach((a, i) => {
+    g += `<text x="${L - 6}" y="${T + row * i + row / 2 + 4}" text-anchor="end">${esc(i < 6 ? AGE_LABEL[i] : "No say")}</text>`;
+    AI_USE_OPTIONS.forEach((u, j) => {
+      const c = cells[i][j], x0 = L + cw * j, y0 = T + row * i;
+      g += `<rect x="${x0 + 1}" y="${y0 + 1}" width="${cw - 2}" height="${row - 2}" rx="4" fill="var(--grid)"/>` + cellFn(c, x0, y0, cw, row, a, u);
+    });
+  });
+  g += `<text x="${L - 6}" y="${T - 8}" text-anchor="end" style="fill:var(--ink);font-weight:600">Age ↓</text>`;
+  return svg(W, H, title, g);
+}
+function ageAiCells(people, val) {
+  return AGE_OPTIONS.map((a) => AI_USE_OPTIONS.map((u) => {
+    const ps = people.filter((p) => p.age === a && p.aiUse === u);
+    return { ps, vals: val ? ps.map(val).filter((v) => v !== null) : ps };
+  }));
+}
+function ageAiCorr(people) {
+  const ps = people.filter((p) => AGE_ORDER.includes(p.age) && AI_USE_OPTIONS.includes(p.aiUse));
+  return { n: ps.length, s: Stats.spearman(ps.map((p) => AGE_ORDER.indexOf(p.age)), ps.map((p) => AI_USE_OPTIONS.indexOf(p.aiUse))) };
+}
+
+/* age vs AI use: who answered what */
+function chartAgeAi(people) {
+  const title = "Age vs. how often people use AI";
+  const ans = people.filter((p) => p.age && p.aiUse);
+  if (!ans.length) return chartCard("c-ageai", title, "", `<div class="empty">No one has answered both questions yet.</div>`);
+  const cells = ageAiCells(ans), max = Math.max(...cells.flat().map((c) => c.ps.length));
+  const svgG = ageAiGrid(cells, (c, x0, y0, cw, row, a, u) => !c.ps.length ? "" :
+    `<rect x="${x0 + 1}" y="${y0 + 1}" width="${cw - 2}" height="${row - 2}" rx="4" fill="var(--accent)" fill-opacity="${0.15 + 0.75 * c.ps.length / max}" data-tip="${esc(a)}, uses AI ${esc(u.toLowerCase())}: ${plural(c.ps.length, "person")}"/>
+     <text x="${x0 + cw / 2}" y="${y0 + row / 2 + 4}" text-anchor="middle" style="fill:${c.ps.length / max > 0.55 ? "var(--accent-ink)" : "var(--ink)"};font-weight:600;pointer-events:none">${c.ps.length}</text>`, title);
+  const { n, s } = ageAiCorr(ans);
+  const tot = (j) => ans.filter((p) => p.aiUse === AI_USE_OPTIONS[j]).length;
+  return chartCard("c-ageai", title,
+    "Each square counts the people with that age and that amount of AI use. Darker = more people. If the dark squares run in a diagonal line, age and AI use are related.",
+    svgG +
+    `<p class="muted small" style="margin:6px 0 0">Rank correlation (Spearman) between age and AI use: <strong>r = ${fmt(s.r)}</strong> (${pEq(s.p)}, n = ${n}, not counting “Prefer not to say”).</p>` +
+    numsTable(["Age", ...AI_USE_SHORT, "Total"], AGE_OPTIONS.map((a, i) => [a, ...cells[i].map((c) => c.ps.length), cells[i].reduce((k, c) => k + c.ps.length, 0)])
+      .concat([["Total", ...AI_USE_OPTIONS.map((_, j) => tot(j)), ans.length]])) +
+    numsTable(["", "n", "Spearman r", "t", "df", "p-value"], [["Age vs. AI use", n, fmt(s.r), fmt(s.t), n > 2 ? n - 2 : "–", pText(s.p)]], "Show the correlation test"));
+}
+
+/* the label effect for each age × AI use combination, and a regression that separates the two */
+function ageAiModel(people) {
+  const ps = both(people).filter((p) => AGE_ORDER.includes(p.age) && AI_USE_OPTIONS.includes(p.aiUse));
+  return { n: ps.length, fit: Stats.ols(ps.map((p) => [AGE_ORDER.indexOf(p.age), AI_USE_OPTIONS.indexOf(p.aiUse)]), ps.map((p) => p.diff)) };
+}
+function chartAgeAiDiff(people) {
+  const title = "The difference for each age and AI use";
+  const ans = both(people).filter((p) => p.age && p.aiUse);
+  if (!ans.length) return chartCard("c-ageaidiff", title, "", `<div class="empty">No one has answered both questions yet.</div>`);
+  const cells = ageAiCells(ans, (p) => p.diff);
+  const ext = Math.max(1, ...ans.map((p) => Math.abs(p.diff)));
+  const svgG = ageAiGrid(cells, (c, x0, y0, cw, row, a, u) => {
+    if (!c.vals.length) return "";
+    const m = Stats.mean(c.vals);
+    return `<rect x="${x0 + 1}" y="${y0 + 1}" width="${cw - 2}" height="${row - 2}" rx="4" fill="${diffColor(m)}" fill-opacity="${0.12 + 0.8 * Math.min(1, Math.abs(m) / ext)}"
+        data-tip="${esc(a)}, uses AI ${esc(u.toLowerCase())}: average difference ${sign(m)} (n = ${c.vals.length})"/>
+      <text x="${x0 + cw / 2}" y="${y0 + row / 2 + 4}" text-anchor="middle" style="fill:var(--ink);font-weight:600;pointer-events:none">${sign(m, 1)}<tspan style="font-weight:400;font-size:10px"> (${c.vals.length})</tspan></text>`;
+  }, title);
+  const { n, fit } = ageAiModel(ans);
+  const rows = fit ? fit.terms.map((t, k) => [["Intercept", "Age (per step up, with AI use held the same)", "AI use (per step up, with age held the same)"][k], sign(t.b), fmt(t.se), fmt(t.t), fit.df, pText(t.p)]) : [];
+  return chartCard("c-ageaidiff", title,
+    "Each square is the average difference (Person − AI) for people with that age and AI use; the small number is how many people. Orange = rated “Person” higher, blue = rated “AI” higher. Most squares will only have a few people, so look for patterns, not single squares.",
+    legend([[COLOR.Person, "Person rated higher"], [COLOR.AI, "AI rated higher"]]) + svgG +
+    (fit ? `<p class="muted small" style="margin:6px 0 0">Multiple regression (n = ${n}): each step up in <strong>age</strong> changes the difference by ${sign(fit.terms[1].b)} (${pEq(fit.terms[1].p)}), and each step up in <strong>AI use</strong> by ${sign(fit.terms[2].b)} (${pEq(fit.terms[2].p)}), each with the other held the same.</p>`
+         : `<p class="muted small" style="margin:6px 0 0">The regression needs more people, with a mix of ages and AI use, before it can separate the two.</p>`) +
+    (fit ? numsTable(["Term", "Coefficient", "SE", "t", "df", "p-value"], rows.concat([["R² (share of the spread explained)", fmt(fit.r2), "", "", "", ""]]), "Show the multiple regression (difference ~ age + AI use)") : "") +
+    numsTable(["Age", ...AI_USE_SHORT], AGE_OPTIONS.map((a, i) => [a, ...cells[i].map((c) => (c.vals.length ? `${sign(Stats.mean(c.vals))} (n=${c.vals.length})` : "–"))]), "Show every square's average"));
+}
+
+/* ---- explanations and badges for these graphs ---- */
+function explainSim(people) {
+  const d = both(people).map((p) => p.diff);
+  if (d.length < 2) return [];
+  const r = Stats.signFlip(d, 10000, 20261217), t = Stats.pairedT(d);
+  return [
+    `<strong>What it shows:</strong> the gray pile is what the average difference looks like when only luck is at work: each person's coin flip (Group A or B) is redone at random, which swaps every label they saw. Your real result was ${sign(r.obs)}.`,
+    `<strong>${r.count.toLocaleString()} of ${r.total.toLocaleString()}</strong> ${r.exact ? "possible coin-flip results" : "pretend surveys"} (${pct(r.count, r.total)}) came out at least as far from 0 as yours. That fraction <em>is</em> the p-value: ${pText(r.p)}.`,
+    r.p < 0.05 ? `<strong>Statistically significant:</strong> luck alone almost never produces a result like yours, so the label really did change ratings. Since the labels were assigned at random, the label caused it.`
+               : `<strong>Not statistically significant:</strong> luck alone produces results like yours fairly often, so you can't rule out that the label made no difference.`,
+    `The t-test gave ${pText(t.p)}. The two usually agree. The simulation doesn't need the data to be bell-shaped, so if they disagree (especially with under 30 people), trust the simulation more.` +
+      (r.exact ? ` With only ${d.length} people, every one of the ${r.total.toLocaleString()} possible coin-flip results was checked, so this p-value is exact.` : "")
+  ];
+}
+function explainBoxplot(people) {
+  const d = both(people).map((p) => p.diff);
+  if (d.length < 2) return [];
+  const q1 = Stats.quantile(d, 0.25), med = Stats.quantile(d, 0.5), q3 = Stats.quantile(d, 0.75), outs = Stats.outliers(d), sk = Stats.skew(d), c = boxCondition(d);
+  return [
+    `<strong>What it shows:</strong> the middle half of people had differences between ${sign(q1)} and ${sign(q3)}, and the median was ${sign(med)}. ${q1 > 0 ? "Even the lower quarter of people rated “Person” pieces higher." : q3 < 0 ? "Even the upper quarter of people rated “AI” pieces higher." : "The box crosses 0, so plenty of people went each way."}`,
+    `<strong>Shape:</strong> ${Math.abs(sk) < 0.5 ? "roughly symmetric" : sk > 0 ? "skewed right (a longer tail of big positive differences)" : "skewed left (a longer tail of big negative differences)"}, with ${outs.length ? plural(outs.length, "outlier") + " (" + outs.map((v) => sign(v)).join(", ") + ")" : "no outliers"}.`,
+    `<strong>Checking the t-test's conditions:</strong> ${c.text.replace(/^[✓⚠] /, "")}. Use this graph in the “conditions” part of your write-up. The other two conditions are <em>Random</em> (the labels were assigned by a coin flip) and <em>Independent</em> (each person answered once, on their own).`,
+    `A boxplot doesn't test anything by itself; it checks whether the t-test is safe to use.`
+  ];
+}
+function explainDist(people) {
+  const v = { AI: [], Person: [] };
+  people.forEach((p) => p.pieces.forEach((x) => { if (x.rating !== null) v[x.label].push(x.rating); }));
+  if (!v.AI.length || !v.Person.length) return [];
+  const mode = (a) => { const c = {}; a.forEach((z) => (c[z] = (c[z] || 0) + 1)); const best = Math.max(...Object.values(c)); return Object.keys(c).filter((k) => c[k] === best).join(" and "); };
+  const ext = (a) => pct(a.filter((z) => z <= 2 || z >= 9).length, a.length);
+  return [
+    `<strong>What it shows:</strong> with the AI label, the most common rating was ${mode(v.AI)} and the median was ${fmt(Stats.quantile(v.AI, 0.5), 1)}; with the Person label, the most common was ${mode(v.Person)} and the median was ${fmt(Stats.quantile(v.Person, 0.5), 1)}.`,
+    `<strong>Using the whole scale:</strong> ${ext(v.AI)} of AI-labeled ratings and ${ext(v.Person)} of Person-labeled ratings were extreme (1–2 or 9–10). If almost nobody uses the ends, the scale has less room to show a difference.`,
+    `If the Person bars sit a little to the right of the AI bars, that's the label effect showing up across the whole scale, not just a few people.`,
+    `There's no test here: the main t-test already compares the labels, and these ratings aren't independent (each person gave 8 of them).`
+  ];
+}
+function explainAgeAi(people) {
+  const { n, s } = ageAiCorr(people.filter((p) => p.age && p.aiUse));
+  if (n < 3 || !isFinite(s.r)) return [`Not enough people with a mix of ages and AI use to measure a relationship yet.`];
+  return [
+    `<strong>What it shows:</strong> the rank correlation between age and AI use is r = ${fmt(s.r)}, ${rWord(s.r)}${Math.abs(s.r) < 0.1 ? "" : s.r < 0 ? " negative" : " positive"} relationship: ${s.r < -0.1 ? "older people tended to use AI <strong>less</strong>." : s.r > 0.1 ? "older people tended to use AI <strong>more</strong>." : "age and AI use barely go together."}`,
+    s.p < 0.05 ? `<strong>Statistically significant</strong> (${pEq(s.p)}): age and AI use really are related in your sample. This is association, not causation.`
+               : `<strong>Not statistically significant</strong> (${pEq(s.p)}): the relationship could be just luck.`,
+    `<strong>Why it matters:</strong> if age and AI use go together, then an AI-use pattern might really be an age pattern (or the other way around). Statisticians call that <em>confounding</em>. The next graph tries to pull the two apart.`,
+    `“Spearman” correlation works with the order of the answers (younger to older, never to daily), which suits multiple-choice answers better than the usual correlation.`
+  ];
+}
+function explainAgeAiDiff(people) {
+  const { n, fit } = ageAiModel(people);
+  if (!fit) return [`The regression needs more people, with a mix of ages and AI use, before it can separate the two.`];
+  const [, a, u] = fit.terms;
+  const ageAlone = (() => { const ps = both(people).filter((p) => AGE_ORDER.includes(p.age) && AI_USE_OPTIONS.includes(p.aiUse)); return Stats.linreg(ps.map((p) => AGE_ORDER.indexOf(p.age)), ps.map((p) => p.diff)); })();
+  const aiAlone = (() => { const ps = both(people).filter((p) => AGE_ORDER.includes(p.age) && AI_USE_OPTIONS.includes(p.aiUse)); return Stats.linreg(ps.map((p) => AI_USE_OPTIONS.indexOf(p.aiUse)), ps.map((p) => p.diff)); })();
+  const line = (t, name, other) => t.p < 0.05
+    ? `<strong>${name}: statistically significant</strong> (${pEq(t.p)}). Even comparing people with the same ${other}, each step up in ${name === "Age" ? "age" : name} went with a ${t.b < 0 ? "smaller" : "bigger"} gap (${sign(t.b)} points).`
+    : `<strong>${name}: not statistically significant</strong> (${pEq(t.p)}). Once ${other} is taken into account, ${name === "Age" ? "age" : name} doesn't convincingly change the gap (${sign(t.b)} points per step).`;
+  return [
+    `<strong>What it shows:</strong> the colors show which combinations of age and AI use rated “Person” pieces higher (orange) or “AI” pieces higher (blue). With only a few people per square, single squares mean very little.`,
+    line(a, "Age", "AI use"),
+    line(u, "AI use", "age"),
+    `<strong>Alone vs. together:</strong> on its own, AI use changes the gap by ${sign(aiAlone.slope)} per step; with age held the same, by ${sign(u.b)}. On its own, age changes it by ${sign(ageAlone.slope)}; with AI use held the same, by ${sign(a.b)}. ` +
+      (Math.abs(u.b) < Math.abs(aiAlone.slope) * 0.6 || Math.abs(a.b) < Math.abs(ageAlone.slope) * 0.6 ? `One of them shrank a lot once the other was included, which is a sign of <strong>confounding</strong>: part of its pattern was really the other one.` : `Neither changed much, so they don't seem to be getting mixed up with each other.`),
+    `This is association, not causation: people weren't assigned an age or an amount of AI use. ${smallN(n) ? "" : ""}` + (n < 30 ? `With n = ${n}, a regression with two predictors is very rough.` : "")
+  ];
+}
+Object.assign(V, {
+  sim: (ps) => { const d = both(ps).map((p) => p.diff); if (d.length < 2) return pill("none", "Not enough data to test yet"); const r = Stats.signFlip(d, 10000, 20261217); return vTest(r.p, d.length, { prefix: "Simulation" }); },
+  box: (ps) => { const d = both(ps).map((p) => p.diff); if (d.length < 2) return pill("none", "Not enough data yet"); const c = boxCondition(d); return pill(c.ok ? "sig" : "luck", c.text); },
+  dist: () => pill("none", "No test here: this shows how people used the 1 to 10 scale"),
+  ageai: (ps) => { const { n, s } = ageAiCorr(ps.filter((p) => p.age && p.aiUse)); return vTest(s.p, n - 1, { prefix: "Correlation", assoc: true }); },
+  ageaidiff: (ps) => { const { fit } = ageAiModel(ps); if (!fit) return pill("none", "Not enough data to test yet"); return vTest(fit.terms[1].p, 2, { prefix: "Age, with AI use held the same", assoc: true }) + vTest(fit.terms[2].p, 2, { prefix: "AI use, with age held the same", assoc: true }); }
+});
+
 /* ===================== sections ===================== */
 function countsSection() {
   const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
@@ -1464,9 +1779,9 @@ function graphsSection() {
     ${mainResult(ps)}
     ${glossary()}
     <h3 style="margin-top:18px">The label effect</h3>
-    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps), () => V.label(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps), () => V.label(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps), () => V.group(ps))}${withExplain(chartByType(ps), () => explainTypes(ps), () => V.type(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps), () => V.piece(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps), () => V.position(ps))}</div>
+    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps), () => V.label(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps), () => V.label(ps))}${withExplain(chartSim(ps), () => explainSim(ps), () => V.sim(ps))}${withExplain(chartBox(ps), () => explainBoxplot(ps), () => V.box(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps), () => V.group(ps))}${withExplain(chartByType(ps), () => explainTypes(ps), () => V.type(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps), () => V.piece(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps), () => V.position(ps))}${withExplain(chartDist(ps), () => explainDist(ps), V.dist)}</div>
     <h3 style="margin-top:24px">Who it affected most</h3>
-    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS), () => V.choice(ps, (p) => p.aiUse, AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)), () => V.choice(ps, (p) => p.age, AGE_OPTIONS.slice(0, 6)))}</div>
+    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS), () => V.choice(ps, (p) => p.aiUse, AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)), () => V.choice(ps, (p) => p.age, AGE_OPTIONS.slice(0, 6)))}${withExplain(chartAgeAi(ps), () => explainAgeAi(ps), () => V.ageai(ps))}${withExplain(chartAgeAiDiff(ps), () => explainAgeAiDiff(ps), () => V.ageaidiff(ps))}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
     <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
     <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps), () => V.secs(ps))}${withExplain(chartBack(ps), () => explainBack(ps), vNoTest)}${withExplain(chartChanges(ps), () => explainChanges(ps), () => V.changes(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps), () => V.backdiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps), () => V.timerating(ps))}</div></section>`;

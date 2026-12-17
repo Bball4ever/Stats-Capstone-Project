@@ -12,6 +12,13 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: 5 more graphs (version 2.7)
+- **Simulation test**: re-flips each person's Group A/B coin (which swaps all their labels) to show what results look like if the label didn't matter, and where your real result falls. Exact (every possible coin flip) for up to 14 people, otherwise 10,000 simulations. Its p-value doesn't need the data to be bell-shaped.
+- **Boxplot of each person's difference**, with the five-number summary, outliers, and a check of the t-test's Normal / large sample condition.
+- **How the 1 to 10 ratings were spread**, by label.
+- **Age vs. AI use**: a grid of counts with a Spearman rank correlation.
+- **The difference for each age and AI use**: a colored grid, plus a multiple regression that separates age from AI use (to spot confounding).
+
 ### Dashboard: ✓ / ✗ next to each item (version 2.6)
 - On the graphs that test several things at once (each piece, each type, Group A and B, each AI-use and age group), every one is marked right on the graph: a green **✓** if it's statistically significant, an amber **✗** if it could be just luck, or **–** if there isn't enough data. The p-value is shown next to it where there's room, and a key sits under the graph.
 - The badge at the top of those graphs is now a short count ("1 of 2 groups is statistically significant") instead of a list of names.
