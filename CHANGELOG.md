@@ -12,6 +12,10 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: significance badges and a main-result box (version 2.5)
+- A bold, colored badge under every graph's title says whether it's **statistically significant (unlikely to be just luck)** in green or **not significant (could be just luck)** in amber, with the p-value. Graphs about things people chose add "association, not cause and effect"; the going-back count says it has no test.
+- A **Main result** box at the top of the Graphs section states the label effect and whether it's significant, in one sentence.
+
 ### Dashboard: "What does this mean?" under every graph (version 2.4)
 - Each graph has a **What does this mean?** box right under it, written from the data each time: what the graph shows in plain words, whether it's statistically significant (and what that does and doesn't mean), the 95% confidence interval, effect size, and warnings about small groups, running many tests at once, and association vs. causation.
 

@@ -101,6 +101,7 @@ test("demo data: every section, chart and table renders with no console errors",
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
+    assert.ok(await page.locator(`#${id} .verdict`).count() >= 1, id + " has a significance badge");
   }
   const started = Number(await page.textContent(".tile:nth-child(1) .n"));
   const finished = Number(await page.textContent(".tile:nth-child(2) .n"));
@@ -327,6 +328,18 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
   assert.match(tr, /association, not causation/);
   assert.match(await explain("c-changes"), /only 3 ratings changed in total/);
   assert.match(await explain("c-group"), /Only one group|They point different ways|They agree/);
+  // The bold badges and the main result box.
+  const badges = (id) => page.$$eval(`#${id} .verdict`, (vs) => vs.map((v) => v.className.replace("verdict ", "") + ": " + v.textContent));
+  assert.match(await page.textContent("#mainResult"), /people rated pieces labeled “Written by a person” 1\.83 points higher than pieces labeled “Written by AI” \(n = 3 people\)/);
+  assert.match(await page.textContent("#mainResult"), /✗ Not statistically significant \(p = 0\.473\): this difference could be just luck/);
+  assert.equal(await page.getAttribute("#mainResult", "class"), "main-result luck");
+  assert.deepEqual(await badges("c-label"), ["luck: ✗ Not statistically significant (p = 0.473): could be just luck"]);
+  assert.deepEqual(await badges("c-timerating"), [
+    "sig: AI label trend: ✓ Statistically significant (p < 0.001): unlikely to be just luck. But it's association, not cause and effect",
+    "sig: Person label trend: ✓ Statistically significant (p < 0.001): unlikely to be just luck. But it's association, not cause and effect"
+  ]);
+  assert.deepEqual(await badges("c-group"), ["luck: Group A: ✗ Not statistically significant (p = 0.500): could be just luck", "none: Group B: Not enough data to test yet"]);
+  assert.deepEqual(await badges("c-back"), ["none: No test here: this graph just describes what people did"]);
   // 4. Groups. A: -0.5 and 0 -> mean -0.25, SD 0.35, SE 0.25, CI -0.25 ± 12.706 x 0.25, t = -1, p = 0.5, d = -0.25/0.354 = -0.71. B: only 6.
   assert.deepEqual(await nums("c-group"), [
     ["Group A", "2", "-0.25", "0.35", "0.25", "-3.43 to 2.93", "-0.25", "-0.50", "0.00", "-1.00", "1", "0.500", "-0.71"],

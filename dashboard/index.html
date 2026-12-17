@@ -22,6 +22,10 @@
     --person: #f47230;   /* "Written by a person" label: orange */
     --neutral: #9a9893;
     --bar: #257de0;
+    --sig: #1f7a3a;      /* "statistically significant" badges: green */
+    --sig-bg: #e3f4e8;
+    --luck: #7a5200;     /* "could be just luck" badges: amber */
+    --luck-bg: #fcefcf;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -40,6 +44,10 @@
       --person: #e76624;
       --neutral: #8a8a8a;
       --bar: #338ced;
+      --sig: #7ad69a;
+      --sig-bg: #173323;
+      --luck: #f0c56a;
+      --luck-bg: #3a2e12;
     }
   }
   * { box-sizing: border-box; }
@@ -110,6 +118,18 @@
   details.nums table { margin-top: 6px; }
   details.nums .tscroll { overflow-x: auto; }
   details.nums td, details.nums th { white-space: nowrap; }
+  .verdict { display: inline-block; max-width: 100%; font-weight: 700; font-size: 0.85rem; line-height: 1.35; padding: 4px 10px; border-radius: 10px; margin: 0 6px 8px 0; }
+  .verdict.sig { background: var(--sig-bg); color: var(--sig); }
+  .verdict.luck { background: var(--luck-bg); color: var(--luck); }
+  .verdict.none { background: var(--grid); color: var(--muted); }
+  .main-result { border: 2px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 14px 0 6px; }
+  .main-result.sig { border-color: var(--sig); background: var(--sig-bg); }
+  .main-result.luck { border-color: var(--luck); background: var(--luck-bg); }
+  .main-result .mr-title { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .main-result .mr-big { font-size: 1.15rem; margin: 4px 0 6px; color: var(--ink); }
+  .main-result .mr-verdict { font-weight: 700; margin: 0; }
+  .main-result.sig .mr-verdict { color: var(--sig); }
+  .main-result.luck .mr-verdict { color: var(--luck); }
   details.explain { margin-top: 10px; }
   details.explain > summary { font-weight: 700; font-size: 0.95rem; cursor: pointer; color: var(--accent); }
   .explain-body { margin-top: 8px; padding: 10px 12px; background: var(--grid); border-radius: 10px; font-size: 0.92rem; line-height: 1.5; }
@@ -157,7 +177,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.4"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.5"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -1084,9 +1104,86 @@ function explainBox(parts) {
   const body = parts.filter(Boolean).map((p) => `<p>${p}</p>`).join("");
   return body ? `<details class="explain"><summary>What does this mean?</summary><div class="explain-body">${body}</div></details>` : "";
 }
-// Puts the explanation right under the graph (above the number tables).
-function withExplain(card, parts) {
+/* ---- the bold "is it significant or could it be luck?" badge at the top of each graph ---- */
+function pill(kind, text) { return `<div class="verdict ${kind}">${text}</div>`; }
+function vTest(p, n, o) {
+  o = o || {};
+  const pre = o.prefix ? o.prefix + ": " : "";
+  if (!(n >= 2) || !isFinite(p)) return pill("none", pre + "Not enough data to test yet");
+  if (p < 0.05) return pill("sig", pre + `✓ Statistically significant (${pEq(p)}): unlikely to be just luck` + (o.assoc ? `. But it's association, not cause and effect` : ""));
+  return pill("luck", pre + `✗ Not statistically significant (${pEq(p)}): could be just luck`);
+}
+function vMany(rows, what) { // rows: [{name, p}]
+  const ok = rows.filter((r) => isFinite(r.p));
+  if (!ok.length) return pill("none", "Not enough data to test yet");
+  const sig = ok.filter((r) => r.p < 0.05);
+  if (sig.length) return pill("sig", `✓ Statistically significant for ${sig.map((r) => `${r.name} (${pEq(r.p)})`).join(", ")}. With ${ok.length} tests, one could still be luck`);
+  return pill("luck", `✗ None of the ${ok.length} ${what} is statistically significant on its own: could be just luck`);
+}
+const vNoTest = () => pill("none", "No test here: this graph just describes what people did");
+const labelDiffT = (ps) => Stats.pairedT(both(ps).map((p) => p.diff));
+const V = {
+  label: (ps) => { const t = labelDiffT(ps); return vTest(t.p, t.n); },
+  group: (ps) => ["A", "B"].map((g) => { const t = Stats.pairedT(both(ps).filter((p) => p.group === g).map((p) => p.diff)); return vTest(t.p, t.n, { prefix: "Group " + g }); }).join(""),
+  type: (ps) => vMany(TYPES.map((type) => {
+    const d = [];
+    ps.forEach((p) => {
+      const a = p.pieces.find((x) => x.type === type && x.label === "AI"), b = p.pieces.find((x) => x.type === type && x.label === "Person");
+      if (a && b && a.rating !== null && b.rating !== null) d.push(b.rating - a.rating);
+    });
+    return { name: type.toLowerCase() + "s", p: Stats.pairedT(d).p };
+  }), "types"),
+  piece: (ps) => vMany(ITEMS.map((it) => {
+    const v = { AI: [], Person: [] };
+    ps.forEach((p) => { const x = p.pieces.find((z) => z.key === it.key); if (x && x.rating !== null) v[x.label].push(x.rating); });
+    return { name: it.name, p: Stats.welch(v.Person, v.AI).p };
+  }), "pieces"),
+  position: (ps) => {
+    const xs = [], ys = [];
+    ps.forEach((p) => p.pieces.forEach((x) => { if (x.rating !== null && x.pos >= 1 && x.pos <= 8) { xs.push(x.pos); ys.push(x.rating); } }));
+    const f = Stats.linreg(xs, ys);
+    return vTest(f.p, f.n - 1, { prefix: "Trend" });
+  },
+  choice: (ps, get, ordered) => {
+    const xs = [], ys = [];
+    both(ps).forEach((p) => { const i = ordered.indexOf(get(p)); if (i >= 0) { xs.push(i); ys.push(p.diff); } });
+    const f = Stats.linreg(xs, ys);
+    return vTest(f.p, f.n - 1, { prefix: "Trend", assoc: true });
+  },
+  secs: (ps) => { const d = ps.filter((p) => p.aiSecs !== null && p.personSecs !== null).map((p) => p.personSecs - p.aiSecs), t = Stats.pairedT(d); return vTest(t.p, t.n, { prefix: "Time difference" }); },
+  changes: (ps) => {
+    const ch = { AI: [], Person: [] };
+    ps.forEach((p) => p.pieces.forEach((x) => { if (x.rating !== null && x.first !== null && (x.changes > 0 || x.first !== x.rating)) ch[x.label].push(x.rating - x.first); }));
+    const w = Stats.welch(ch.Person, ch.AI);
+    return vTest(w.p, Math.min(ch.AI.length, ch.Person.length), { prefix: "AI vs. Person changes", assoc: true });
+  },
+  backdiff: (ps) => { const b = both(ps), f = Stats.linreg(b.map((p) => p.back), b.map((p) => p.diff)); return vTest(f.p, f.n - 1, { prefix: "Trend", assoc: true }); },
+  timerating: (ps) => ["AI", "Person"].map((lab) => {
+    const xs = [], ys = [];
+    ps.forEach((p) => p.pieces.forEach((x) => { if (x.label === lab && x.rating !== null && x.secs !== null && x.visits > 0) { xs.push(x.secs); ys.push(x.rating); } }));
+    const f = Stats.linreg(xs, ys);
+    return vTest(f.p, f.n - 1, { prefix: LABEL_NAME[lab] + " trend", assoc: true });
+  }).join("")
+};
+
+// The big box at the top of the Graphs section with the main answer.
+function mainResult(ps) {
+  const t = labelDiffT(ps);
+  if (!(t.n >= 2) || !isFinite(t.p)) return `<div class="main-result" id="mainResult"><div class="mr-title">Main result</div><p class="mr-big">Not enough people have rated both labels yet.</p></div>`;
+  const sig = t.p < 0.05, m = t.mean;
+  const who = m > 0 ? `pieces labeled <strong>“Written by a person”</strong> <strong>${fmt(m)} points higher</strong> than pieces labeled “Written by AI”`
+    : m < 0 ? `pieces labeled <strong>“Written by AI”</strong> <strong>${fmt(-m)} points higher</strong> than pieces labeled “Written by a person”`
+    : `both labels <strong>exactly the same</strong> on average`;
+  return `<div class="main-result ${sig ? "sig" : "luck"}" id="mainResult"><div class="mr-title">Main result</div>
+    <p class="mr-big">On average, people rated ${who} (n = ${t.n} people).</p>
+    <p class="mr-verdict">${sig ? `✓ Statistically significant (${pEq(t.p)}): unlikely to be just luck. The labels were assigned at random, so the label caused this difference.`
+      : `✗ Not statistically significant (${pEq(t.p)}): this difference could be just luck, so you can't say the label changed ratings.`}</p></div>`;
+}
+
+// Adds the badge under the graph's title, and the explanation right under the graph (above the number tables).
+function withExplain(card, parts, verdict) {
   if (card.includes('class="empty"')) return card;
+  if (verdict) card = card.replace("</h3>", "</h3>" + verdict());
   const box = explainBox(parts());
   const at = card.indexOf('<details class="nums"');
   return at === -1 ? card.replace(/<\/div>$/, box + "</div>") : card.slice(0, at) + box + card.slice(at);
@@ -1348,14 +1445,15 @@ function graphsSection() {
   const ps = shown();
   return `<section class="card" id="graphs"><h2>Graphs</h2>
     <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details. Every graph has “Show the numbers” underneath.</p>
+    ${mainResult(ps)}
     ${glossary()}
     <h3 style="margin-top:18px">The label effect</h3>
-    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps))}${withExplain(chartByType(ps), () => explainTypes(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps))}</div>
+    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps), () => V.label(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps), () => V.label(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps), () => V.group(ps))}${withExplain(chartByType(ps), () => explainTypes(ps), () => V.type(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps), () => V.piece(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps), () => V.position(ps))}</div>
     <h3 style="margin-top:24px">Who it affected most</h3>
-    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)))}</div>
+    <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS), () => V.choice(ps, (p) => p.aiUse, AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)), () => V.choice(ps, (p) => p.age, AGE_OPTIONS.slice(0, 6)))}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
     <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
-    <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps))}${withExplain(chartBack(ps), () => explainBack(ps))}${withExplain(chartChanges(ps), () => explainChanges(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps))}</div></section>`;
+    <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps), () => V.secs(ps))}${withExplain(chartBack(ps), () => explainBack(ps), vNoTest)}${withExplain(chartChanges(ps), () => explainChanges(ps), () => V.changes(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps), () => V.backdiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps), () => V.timerating(ps))}</div></section>`;
 }
 
 function glossary() {
