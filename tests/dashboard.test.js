@@ -395,6 +395,18 @@ test("simulation, boxplot, rating spread, and age vs. AI use (numbers worked by 
   assert.deepEqual((await nums("c-sim"))[0], ["Every possible coin flip (exact)", "32", "16", "0.500"]);
   assert.match(await page.textContent("#c-sim"), /16 of 32 \(50%\)/);
   assert.deepEqual(await badges("c-sim"), ["Simulation: ✗ Not statistically significant (p = 0.500): could be just luck"]);
+  // "Run a new simulation" switches to 10,000 random coin flips; the answer should land near the exact 0.5.
+  await page.click("#simAgain");
+  assert.match(await page.textContent("#c-sim"), /10,000 pretend surveys \(new run #1\)/);
+  const simP = Number((await nums("c-sim"))[0][3]);
+  assert.equal((await nums("c-sim"))[0][0], "Random coin flips (simulation)");
+  assert.ok(Math.abs(simP - 0.5) < 0.03, "a random run is close to the exact answer: " + simP);
+  await page.click("#simAgain");
+  assert.match(await page.textContent("#simHistory"), /^Your runs so far: 0\.\d{3}, 0\.\d{3}\./);
+  assert.equal(await page.locator("#c-sim .hide-btn").count(), 1, "still has its Hide button");
+  await page.click("#simReset");
+  assert.deepEqual((await nums("c-sim"))[0], ["Every possible coin flip (exact)", "32", "16", "0.500"]);
+  assert.equal(await page.locator("#simHistory").count(), 0);
   // Boxplot: sorted -1, 0, 1, 1, 2 -> Q1 0, median 1, Q3 1, IQR 1, fences -1.5 to 2.5, no outliers; skewness -0.40.
   assert.deepEqual((await nums("c-box"))[0], ["-1.00", "0.00", "1.00", "1.00", "2.00", "1.00", "0.60", "1.14", "-0.40", "-1.50 to 2.50", "none"]);
   assert.deepEqual(await badges("c-box"), ["✓ n = 5 is under 30, but no outliers and roughly symmetric, so the Normal condition looks OK"]);

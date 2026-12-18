@@ -192,7 +192,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.9"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.10"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -373,9 +373,9 @@ const Stats = (function () {
   function spearman(xs, ys) { const f = linreg(rank(xs), rank(ys)); return { n: f.n, r: f.r, t: f.t, p: f.p }; }
   // Randomization test for paired differences: each person's group (A/B) is re-flipped, which flips the sign of
   // their difference. Exact (every possibility) for up to 14 people, otherwise a seeded simulation.
-  function signFlip(d, sims, seed) {
-    const n = d.length, obs = mean(d), means = [];
-    if (n <= 14) {
+  function signFlip(d, sims, seed, forceRandom) {
+    const n = d.length, obs = mean(d), means = [], exact = n <= 14 && !forceRandom;
+    if (exact) {
       for (let m = 0; m < 1 << n; m++) { let s = 0; for (let i = 0; i < n; i++) s += (m >> i) & 1 ? -d[i] : d[i]; means.push(s / n); }
     } else {
       let a = seed >>> 0;
@@ -383,7 +383,7 @@ const Stats = (function () {
       for (let k = 0; k < sims; k++) { let s = 0; for (let i = 0; i < n; i++) s += rnd() < 0.5 ? -d[i] : d[i]; means.push(s / n); }
     }
     const count = means.filter((m) => Math.abs(m) >= Math.abs(obs) - 1e-9).length;
-    return { obs, means, count, total: means.length, p: count / means.length, exact: n <= 14 };
+    return { obs, means, count, total: means.length, p: count / means.length, exact };
   }
   // least-squares regression with several predictors (rows of X don't include the 1 for the intercept)
   function ols(X, y) {
@@ -471,6 +471,7 @@ function makePerson(raw, nowMs) {
 }
 
 function setData(source, headers, rows, nowMs) {
+  simState = { seed: null, run: 0, history: [] };
   const objs = rows.map((r) => {
     if (!Array.isArray(r)) return r;
     const o = {};
@@ -1508,11 +1509,16 @@ const AGE_ORDER = AGE_OPTIONS.slice(0, 6); // "Prefer not to say" has no order
 const AGE_LABEL = ["Under 18", "18–24", "25–34", "35–49", "50–64", "65+"];
 
 /* simulation (randomization) test */
+// seed null = the original run (exact when there are 14 people or fewer); "Run a new simulation" picks a fresh random seed.
+let simState = { seed: null, run: 0, history: [] };
+function simResult(d) {
+  return simState.seed === null ? Stats.signFlip(d, 10000, 20261217) : Stats.signFlip(d, 10000, simState.seed, true);
+}
 function chartSim(people) {
   const title = "Simulation: could the difference be just luck?";
   const d = both(people).map((p) => p.diff);
   if (d.length < 2) return chartCard("c-sim", title, "", `<div class="empty">Not enough people yet.</div>`);
-  const r = Stats.signFlip(d, 10000, 20261217);
+  const r = simResult(d);
   const obs = r.obs, ext = Math.max(0.5, Math.abs(obs) * 1.15, ...r.means.map(Math.abs));
   const nb = 31, w = (2 * ext) / nb, counts = Array(nb).fill(0);
   r.means.forEach((m) => { counts[Math.max(0, Math.min(nb - 1, Math.floor((m + ext) / w)))]++; });
@@ -1534,9 +1540,12 @@ function chartSim(people) {
   g += `<text class="val" x="${x(obs)}" y="${T - 10}" text-anchor="${obs > ext * 0.5 ? "end" : obs < -ext * 0.5 ? "start" : "middle"}" style="fill:${diffColor(obs)}">your result ${sign(obs)}</text>`;
   const t = Stats.pairedT(d);
   return chartCard("c-sim", title,
-    `${r.exact ? `Every possible way the coin flips could have gone (${r.total.toLocaleString()} of them)` : `${r.total.toLocaleString()} pretend surveys`}: each person's group is re-flipped at random, which swaps all of their labels. That's what the results would look like if the label made no difference. Dark bars are at least as far from 0 as your real result.`,
+    `${r.exact ? `Every possible way the coin flips could have gone (${r.total.toLocaleString()} of them)` : `${r.total.toLocaleString()} pretend surveys${simState.run ? ` (new run #${simState.run})` : ""}`}: each person's group is re-flipped at random, which swaps all of their labels. That's what the results would look like if the label made no difference. Dark bars are at least as far from 0 as your real result.`,
     legend([["var(--neutral)", "closer to 0 than yours"], ["var(--accent)", "at least as far from 0 as yours"]]) + svg(W, H, title, g) +
     `<p class="muted small" style="margin:6px 0 0"><strong>${r.count.toLocaleString()} of ${r.total.toLocaleString()} (${pct(r.count, r.total)})</strong> were at least as far from 0 as your result, so the simulated p-value is <strong>${pText(r.p)}</strong>${r.exact ? " (exact: every possibility was checked)" : ""}. The t-test gave ${pText(t.p)}.</p>` +
+    `<div class="row sim-controls" style="margin-top:8px"><button class="btn ghost small-btn" type="button" id="simAgain">Run a new simulation</button>` +
+    (simState.run ? `<button class="btn ghost small-btn" type="button" id="simReset">Back to the original</button>` : "") + `</div>` +
+    (simState.history.length ? `<p class="muted small" id="simHistory" style="margin:6px 0 0">Your runs so far: ${simState.history.map((h) => pText(h)).join(", ")}. ${simState.history.length > 1 ? `They bounce around a little (from ${pText(Math.min(...simState.history))} to ${pText(Math.max(...simState.history))}) because each run is random, but they ${simState.history.every((h) => h < 0.05) || simState.history.every((h) => h >= 0.05) ? "all point to the same conclusion" : "land on both sides of 0.05, so this result is right on the edge"}.` : "Click again to see how much a new run changes it."}</p>` : "") +
     numsTable(["Method", "Simulations", "At least as extreme", "p-value"], [
       [r.exact ? "Every possible coin flip (exact)" : "Random coin flips (simulation)", r.total, r.count, pText(r.p)],
       ["Paired t-test (for comparison)", "–", "–", pText(t.p)]
@@ -1694,14 +1703,15 @@ function chartAgeAiDiff(people) {
 function explainSim(people) {
   const d = both(people).map((p) => p.diff);
   if (d.length < 2) return [];
-  const r = Stats.signFlip(d, 10000, 20261217), t = Stats.pairedT(d);
+  const r = simResult(d), t = Stats.pairedT(d);
   return [
     `<strong>What it shows:</strong> the gray pile is what the average difference looks like when only luck is at work: each person's coin flip (Group A or B) is redone at random, which swaps every label they saw. Your real result was ${sign(r.obs)}.`,
     `<strong>${r.count.toLocaleString()} of ${r.total.toLocaleString()}</strong> ${r.exact ? "possible coin-flip results" : "pretend surveys"} (${pct(r.count, r.total)}) came out at least as far from 0 as yours. That fraction <em>is</em> the p-value: ${pText(r.p)}.`,
     r.p < 0.05 ? `<strong>Statistically significant:</strong> luck alone almost never produces a result like yours, so the label really did change ratings. Since the labels were assigned at random, the label caused it.`
                : `<strong>Not statistically significant:</strong> luck alone produces results like yours fairly often, so you can't rule out that the label made no difference.`,
     `The t-test gave ${pText(t.p)}. The two usually agree. The simulation doesn't need the data to be bell-shaped, so if they disagree (especially with under 30 people), trust the simulation more.` +
-      (r.exact ? ` With only ${d.length} people, every one of the ${r.total.toLocaleString()} possible coin-flip results was checked, so this p-value is exact.` : "")
+      (r.exact ? ` With only ${d.length} people, every one of the ${r.total.toLocaleString()} possible coin-flip results was checked, so this p-value is exact.` : "") +
+      (simState.run ? ` This is new run #${simState.run}. Each new run uses different random coin flips, so its p-value changes a little; with 10,000 pretend surveys it usually stays within about 0.01 of the true answer.` : "")
   ];
 }
 function explainBoxplot(people) {
@@ -1758,7 +1768,7 @@ function explainAgeAiDiff(people) {
   ];
 }
 Object.assign(V, {
-  sim: (ps) => { const d = both(ps).map((p) => p.diff); if (d.length < 2) return pill("none", "Not enough data to test yet"); const r = Stats.signFlip(d, 10000, 20261217); return vTest(r.p, d.length, { prefix: "Simulation" }); },
+  sim: (ps) => { const d = both(ps).map((p) => p.diff); if (d.length < 2) return pill("none", "Not enough data to test yet"); const r = simResult(d); return vTest(r.p, d.length, { prefix: "Simulation" }); },
   box: (ps) => { const d = both(ps).map((p) => p.diff); if (d.length < 2) return pill("none", "Not enough data yet"); const c = boxCondition(d); return pill(c.ok ? "sig" : "luck", c.text); },
   dist: () => pill("none", "No test here: this shows how people used the 1 to 10 scale"),
   ageai: (ps) => { const { n, s } = ageAiCorr(ps.filter((p) => p.age && p.aiUse)); return vTest(s.p, n - 1, { prefix: "Correlation", assoc: true }); },
@@ -1927,13 +1937,41 @@ function wireChooser() {
     saveHidden(); applyHidden();
   };
   // a small "Hide" button on every graph
-  allCharts().forEach((c) => {
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "hide-btn"; b.textContent = "Hide"; b.setAttribute("aria-label", "Hide this graph: " + c.querySelector("h3").textContent);
-    b.onclick = () => { hiddenParts.add(c.id); saveHidden(); applyHidden(); };
-    c.prepend(b);
-  });
+  allCharts().forEach(addHideBtn);
   applyHidden();
+  wireSim();
+}
+
+function addHideBtn(c) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "hide-btn"; b.textContent = "Hide"; b.setAttribute("aria-label", "Hide this graph: " + c.querySelector("h3").textContent);
+  b.onclick = () => { hiddenParts.add(c.id); saveHidden(); applyHidden(); };
+  c.prepend(b);
+}
+// "Run a new simulation" / "Back to the original": redraw just the simulation graph.
+function redrawSim() {
+  const old = document.getElementById("c-sim");
+  if (!old) return;
+  const ps = shown(), tmp = document.createElement("div");
+  tmp.innerHTML = withExplain(chartSim(ps), () => explainSim(ps), () => V.sim(ps));
+  const card = tmp.firstElementChild, wasOpen = old.querySelector("details.explain") && old.querySelector("details.explain").open;
+  old.replaceWith(card);
+  if (wasOpen) card.querySelector("details.explain").open = true;
+  addHideBtn(card);
+  const dot = document.querySelector('#chooser input[data-part="c-sim"] + .dot');
+  if (dot) dot.className = "dot " + chartStatus(card);
+  applyHidden();
+  wireSim();
+}
+function wireSim() {
+  const again = document.getElementById("simAgain"), reset = document.getElementById("simReset");
+  if (again) again.onclick = () => {
+    simState.seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    simState.run++;
+    simState.history.push(simResult(both(shown()).map((p) => p.diff)).p);
+    redrawSim();
+  };
+  if (reset) reset.onclick = () => { simState = { seed: null, run: 0, history: [] }; redrawSim(); };
 }
 
 function reportSection() {

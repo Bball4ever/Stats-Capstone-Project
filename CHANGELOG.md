@@ -12,6 +12,11 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: run the simulation again (version 2.10)
+- The **Simulation** graph has a **Run a new simulation** button. Each press flips 10,000 new sets of pretend coins, so the p-value moves a little each time. A "Your runs so far" line lists every run and says whether they all point to the same answer.
+- **Back to the original** brings back the first result. With 14 or fewer people, that one is exact: it checks every possible coin flip, so it never changes.
+- The downloaded report shows whichever run is on screen.
+
 ### Dashboard: choose graphs, and download a report (version 2.9)
 - **Choose which graphs to show**: a panel at the top of the Graphs section with a checkbox for every graph (and for Counts, Where people quit, the Main result box and Check your work), a dot showing whether each is statistically significant, and **Show all**, **Hide all** and **Only statistically significant** buttons. Every graph also has its own **Hide** button. Choices are remembered on the device.
 - **Download report** (at the bottom): one .html file with the title you type and everything currently shown, with every explanation and number table opened up. It leaves out "Everyone's data". It always uses light colors, and its **Print / Save as PDF** button prints one graph per row with tables that fit the page.
