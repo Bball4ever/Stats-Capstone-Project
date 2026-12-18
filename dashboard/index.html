@@ -192,7 +192,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.10"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.10.1"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -741,14 +741,14 @@ function chartByLabel(people) {
   let note = "";
   if (gp.vals.length && isFinite(gap)) {
     const ya = y(ga.m), yp = y(gp.m), top = Math.min(ya, yp), col = diffColor(gap);
-    const tip = `Difference (Person − AI): ${sign(gap)} points` + (isFinite(pt.lo) ? ` (95% CI ${ciText(pt.lo, pt.hi)}, p = ${pText(pt.p)})` : "");
+    const tip = `Difference (Person − AI): ${sign(gap)} points` + (isFinite(pt.lo) ? ` (95% CI ${ciText(pt.lo, pt.hi)}, ${pEq(pt.p)})` : "");
     g += `<line x1="${L + band / 2 + 16}" x2="${mid}" y1="${ya}" y2="${ya}" stroke="var(--muted)" stroke-dasharray="3 3"/>
       <line x1="${mid}" x2="${L + band * 1.5 - 16}" y1="${yp}" y2="${yp}" stroke="var(--muted)" stroke-dasharray="3 3"/>
       <line x1="${mid}" x2="${mid}" y1="${ya}" y2="${yp}" stroke="${col}" stroke-width="3"/>
       <line x1="${mid}" x2="${mid}" y1="${ya}" y2="${yp}" stroke="transparent" stroke-width="14" data-tip="${esc(tip)}"/>
       <text class="val" x="${mid}" y="${top - 10}" text-anchor="middle" style="fill:${col}" data-tip="${esc(tip)}">difference ${sign(gap)}</text>`;
     note = `<p class="muted small" style="margin:6px 0 0"><strong>Difference (Person − AI): ${sign(gap)} points.</strong>` +
-      (isFinite(pt.lo) ? ` 95% CI ${ciText(pt.lo, pt.hi)}, paired t-test p = ${pText(pt.p)}, n = ${pt.n} people.` : "") +
+      (isFinite(pt.lo) ? ` 95% CI ${ciText(pt.lo, pt.hi)}, paired t-test ${pEq(pt.p)}, n = ${pt.n} people.` : "") +
       ` ${gap > 0 ? "People rated the “Person” pieces higher." : gap < 0 ? "People rated the “AI” pieces higher." : "No difference."}</p>`;
   }
   return chartCard("c-label", "Mean rating by label",
@@ -1002,7 +1002,7 @@ function chartPosition(people) {
   let g = yAxis([2, 4, 6, 8, 10], y, L, W - R);
   const f = Stats.linreg(pts.map((d) => d.pos), pts.map((d) => d.r));
   if (isFinite(f.slope)) g += `<line x1="${x(1)}" x2="${x(8)}" y1="${y(f.intercept + f.slope)}" y2="${y(f.intercept + f.slope * 8)}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 4"
-      data-tip="Trend: ${sign(f.slope, 3)} points per position (p = ${pText(f.p)})"/>`;
+      data-tip="Trend: ${sign(f.slope, 3)} points per position (${pEq(f.p)})"/>`;
   const line = by.filter((b) => b.m !== null).map((b) => `${x(b.n)},${y(b.m)}`).join(" ");
   g += `<polyline points="${line}" fill="none" stroke="var(--bar)" stroke-width="2"/>`;
   by.forEach((b) => {

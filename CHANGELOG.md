@@ -12,6 +12,9 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: wording fix (version 2.10.1)
+- Very small p-values now read "p < 0.001" instead of "p = < 0.001" under the Mean rating by label graph and in a few hover tips.
+
 ### Dashboard: run the simulation again (version 2.10)
 - The **Simulation** graph has a **Run a new simulation** button. Each press flips 10,000 new sets of pretend coins, so the p-value moves a little each time. A "Your runs so far" line lists every run and says whether they all point to the same answer.
 - **Back to the original** brings back the first result. With 14 or fewer people, that one is exact: it checks every possible coin flip, so it never changes.
