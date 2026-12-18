@@ -97,7 +97,7 @@ test("demo data: every section, chart and table renders with no console errors",
   assert.equal(await page.locator(".tile").count(), 6);
   assert.equal(await page.locator(".funnel .track").count(), 11);
   assert.ok(await page.locator("#quitters tbody tr").count() > 0, "quitter list");
-  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff", "c-generous", "c-attrition"]) {
+  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff", "c-generous", "c-attrition", "c-sign", "c-steady", "c-quality", "c-first", "c-earlylate", "c-firstlabel", "c-switch"]) {
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
@@ -435,6 +435,82 @@ test("simulation, boxplot, rating spread, and age vs. AI use (numbers worked by 
     "AI use, with age held the same: ✗ Not statistically significant (p = 0.603): could be just luck"
   ]);
   assert.match(await page.textContent("#c-ageaidiff"), /\+2\.0 \(1\)/, "Under 18 / Never square shows +2.0 with 1 person");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("steadiness, sign test, piece quality, and the order people saw things in (numbers worked by hand)", async () => {
+  const { page, errors, context } = await openDash(createForm());
+  // Every piece's position = its place in FD.ITEMS (1 to 8). By position, Group A sees AI, P, AI, P, P, AI, P, AI; Group B the opposite.
+  const r1 = [5, 7, 5, 7, 9, 5, 9, 5]; // A: AI 5s, Person 7, 7, 9, 9 -> difference +3 (first 4 pieces +2, last 4 +4)
+  const r2 = [6, 6, 6, 6, 6, 6, 6, 6]; // A: difference 0
+  const r3 = [8, 4, 8, 4, 4, 8, 4, 8]; // B: Person 8s, AI 4s -> +4
+  const r4 = [5, 6, 5, 6, 6, 5, 6, 5]; // B: Person 5s, AI 6s -> -1
+  await page.setInputFiles("#file", sheetCSV("order.csv", [
+    fullSave("p_ord00001", "A", 1, "finished", r1), fullSave("p_ord00002", "A", 2, "finished", r2),
+    fullSave("p_ord00003", "B", 3, "finished", r3), fullSave("p_ord00004", "B", 4, "finished", r4)]));
+  await page.waitForSelector("#c-switch");
+  const nums = (id, n) => page.$$eval(`#${id} details.nums`, (ds, n) => [...ds[n].querySelectorAll("tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)), n || 0);
+  const badges = (id) => page.$$eval(`#${id} .verdict`, (vs) => vs.map((v) => v.textContent));
+  const explain = (id) => page.$eval(`#${id} .explain-body`, (e) => e.textContent);
+
+  // Sign test: differences 3, 0, 4, -1 -> 2 favor Person, 1 favors AI, 1 tie left out, n = 3.
+  // Every outcome 0-3 is at least 0.5 from 1.5, so the exact p = 1. Share 2/3 = 67%, CI 0.667 ± 1.96 × 0.272 = 13% to 100% (capped).
+  // z = (0.667 - 0.5) / sqrt(0.25/3) = 0.58, p = 0.564.
+  assert.deepEqual(await nums("c-sign"), [["2", "1", "1", "3", "67%", "13% to 100%", "1.000", "0.58", "0.564"]]);
+  assert.deepEqual(await badges("c-sign"), ["Sign test: ✗ Not statistically significant (p = 1.000): could be just luck"]);
+  assert.match(await explain("c-sign"), /2 of 3 people \(67%\) rated the “Person” pieces higher and 1 \(33%\)/);
+  assert.match(await explain("c-sign"), /you'd expect about 1\.5 each way/);
+
+  // Steady: in finishing order, differences 3, 0, 4, -1. With all 4: mean 1.5, SD 2.380, SE 1.190, t 1.260, df 3,
+  // p = 1 - (2/pi)(atan(t/√3) + (t/√3)/(1 + t²/3)) = 0.297; CI 1.5 ± 3.182 × 1.190 = -2.29 to 5.29, width 7.58.
+  assert.deepEqual(await nums("c-steady"), [["4", "+1.50", "-2.29 to 5.29", "7.58", "0.297"]]);
+  assert.deepEqual(await badges("c-steady"), ["✗ Not statistically significant yet with 4 people (p = 0.297): could be just luck"]);
+  assert.equal(await page.locator("#c-steady svg circle[data-tip]").count(), 3, "one point each after 2, 3 and 4 people");
+  assert.match(await page.getAttribute("#c-steady svg circle[data-tip]", "data-tip"), /After 2 people: average difference \+1\.50 \(95% CI -17\.56 to 20\.56, p = 0\.500\)/);
+
+  // Piece quality: Houseplant and Dog 6.25 (9, 6, 4, 6), four pieces 6.00, Lighthouse and Umbrella 5.75.
+  const q = await nums("c-quality");
+  assert.deepEqual(q.map((r) => [r[0], r[2], r[4]]), [
+    ["Houseplant", "1", "6.25"], ["Dog", "1", "6.25"], ["Little brother", "2", "6.00"], ["Rain", "2", "6.00"],
+    ["Oak tree", "2", "6.00"], ["Alarm clock", "2", "6.00"], ["Lighthouse", "1", "5.75"], ["Umbrella", "1", "5.75"]]);
+  // Group A's differences 3, 0 (mean 1.5); Group B's 4, -1 (mean 1.5). Quality gap = (1.5 - 1.5)/2 = 0 (both sets average 6.00).
+  // Label with quality balanced out = (1.5 + 1.5)/2 = 1.5, SE = sqrt(4.5/2 + 12.5/2)/2 = 1.458, t 1.03, Welch df 8.5²/(2.25² + 6.25²) = 1.6.
+  const qg = await nums("c-quality", 2);
+  assert.deepEqual([qg[0][0], qg[0][1], qg[0][3], qg[0][4], qg[0][5]], ["Quality gap (Set 1 − Set 2)", "0.00", "0.00", "1.6", "1.000"]);
+  assert.deepEqual([qg[1][1], qg[1][3], qg[1][4]], ["+1.50", "1.03", "1.6"]);
+  assert.deepEqual((await nums("c-quality", 1)).map((r) => r[2]), ["6.00", "6.00"]);
+
+  // First piece only (Little brother): AI for Group A (5, 6), Person for Group B (8, 5).
+  // Welch: +1.00, SE sqrt(0.5/2 + 4.5/2) = 1.581, t 0.63, df 2.5²/(0.25² + 2.25²) = 1.2.
+  assert.deepEqual((await nums("c-first")).map((r) => r.slice(0, 3)), [["AI label", "2", "5.50"], ["Person label", "2", "6.50"]]);
+  const fw = (await nums("c-first", 1))[0];
+  assert.deepEqual([fw[0], fw[1], fw[3], fw[4]], ["Person − AI (first piece only)", "+1.00", "0.63", "1.2"]);
+
+  // Early vs late: early gaps 2, 0, 4, -1 and late gaps 4, 0, 4, -1. Late - early = 2, 0, 0, 0:
+  // mean 0.5, SD 1, SE 0.5, t 1, df 3, p = 1 - (2/pi)(pi/6 + 0.433) = 0.391.
+  assert.deepEqual((await nums("c-earlylate", 1))[0], ["Late − early", "4", "0.50", "1.00", "0.50", "-1.09 to 2.09", "0.00", "0.00", "2.00", "1.00", "3", "0.391"]);
+  assert.deepEqual(await badges("c-earlylate"), ["Early vs. late: ✗ Not statistically significant (p = 0.391): could be just luck"]);
+
+  // First label vs the rest. 1st AI (Group A): gaps on the other 7 = 3 and 0; averages 47/7 = 6.71 and 6.00.
+  // 1st Person (Group B): gaps 4 and -1; averages 40/7 = 5.71 and 39/7 = 5.57. Gap difference 0; average difference -0.71.
+  assert.deepEqual((await nums("c-firstlabel", 1)).map((r) => r.slice(0, 3)), [["AI label", "2", "6.36"], ["Person label", "2", "5.64"]]);
+  const fl = await nums("c-firstlabel", 2);
+  assert.deepEqual([fl[0][1], fl[1][1]], ["0.00", "-0.71"]);
+
+  // Same label vs a switch (A by position: AI P AI P P AI P AI, so only position 5 follows the same label):
+  //   AI after AI: 4 (p3), 6 (p4) -> 5.00.   AI after a switch: 5,5,5, 6,6,6, 4,4,4, 6,6,6 -> 63/12 = 5.25
+  //   Person after Person: 9 (p1), 6 (p2) -> 7.50.   Person after a switch: 7,7,9, 6,6,6, 8,8,8, 5,5,5 -> 80/12 = 6.67
+  assert.deepEqual((await nums("c-switch")).map((r) => r.slice(0, 4)), [
+    ["AI label", "After the same label", "2", "5.00"], ["AI label", "After a switch", "12", "5.25"],
+    ["Person label", "After the same label", "2", "7.50"], ["Person label", "After a switch", "12", "6.67"]]);
+  assert.deepEqual((await nums("c-switch", 1)).map((r) => r.slice(0, 2)), [["AI label: switch − same", "+0.25"], ["Person label: switch − same", "-0.83"]]);
+  assert.match(await explain("c-switch"), /a gap of \+1\.42\. Right after a piece with the same label, the gap was \+2\.50/);
+  assert.match(await explain("c-switch"), /bigger after the same label/);
+
+  // They sit in the new section, which the chooser lists.
+  assert.deepEqual(await page.$$eval("#graphs > h3", (hs) => hs.map((h) => h.textContent)),
+    ["The label effect", "The order people saw things in", "Who it affected most", "Checking the experiment", "Extra patterns"]);
   assert.deepEqual(errors, []);
   await context.close();
 });

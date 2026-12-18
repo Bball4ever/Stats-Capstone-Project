@@ -192,7 +192,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.10.1"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.11"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -1865,6 +1865,361 @@ Object.assign(V, {
   generous: (ps) => { const b = both(ps), f = Stats.linreg(b.map((p) => Stats.mean(p.aiRatings.concat(p.personRatings))), b.map((p) => p.diff)); return vTest(f.p, f.n - 1, { prefix: "Trend", assoc: true }); }
 });
 
+/* ===================== v2.11: steadiness, sign test, piece quality, and the order people saw things in ===================== */
+// exact two-sided binomial test, H0: p = 0.5 (each person is equally likely to favor either label)
+function binomPmf(k, n) { return Math.exp(Stats.lgamma(n + 1) - Stats.lgamma(k + 1) - Stats.lgamma(n - k + 1) - n * Math.LN2); }
+function signTest(diffs) {
+  const pos = diffs.filter((v) => v > 0).length, neg = diffs.filter((v) => v < 0).length, n = pos + neg;
+  if (!n) return { pos, neg, ties: diffs.length - n, n, p: NaN };
+  const far = Math.abs(pos - n / 2);
+  let p = 0;
+  for (let j = 0; j <= n; j++) if (Math.abs(j - n / 2) >= far - 1e-9) p += binomPmf(j, n);
+  const ph = pos / n, se = Math.sqrt(ph * (1 - ph) / n), z = (ph - 0.5) / Math.sqrt(0.25 / n);
+  return { pos, neg, ties: diffs.length - n, n, p: Math.min(1, p), share: ph, lo: Math.max(0, ph - 1.96 * se), hi: Math.min(1, ph + 1.96 * se), z, pz: 2 * (1 - Stats.normcdf(Math.abs(z))) };
+}
+
+/* does the result hold steady as more people answer? */
+const finishTime = (p) => (toDate(p.raw.finished_at) || p.lastUpdate || toDate(p.raw.started_at) || new Date(0)).getTime();
+function steadyRuns(people) {
+  const ps = both(people).slice().sort((a, b) => finishTime(a) - finishTime(b)), d = ps.map((p) => p.diff), runs = [];
+  for (let k = 2; k <= d.length; k++) { const t = Stats.pairedT(d.slice(0, k)); runs.push({ k, m: t.mean, lo: t.lo, hi: t.hi, p: t.p }); }
+  // the person after which the result has stayed significant for good
+  let since = null;
+  for (let i = runs.length - 1; i >= 0 && runs[i].p < 0.05; i--) since = runs[i].k;
+  return { runs, since, n: d.length };
+}
+function chartSteady(people) {
+  const title = "Does the result hold steady as more people answer?";
+  const { runs, since, n } = steadyRuns(people);
+  if (runs.length < 2) return chartCard("c-steady", title, "", `<div class="empty">Not enough people yet.</div>`);
+  const settled = runs.filter((r) => r.k >= Math.min(10, n) && isFinite(r.lo));
+  const ext = Math.max(1, ...settled.flatMap((r) => [Math.abs(r.lo), Math.abs(r.hi)]), ...runs.map((r) => Math.abs(r.m))) * 1.1;
+  const W = 420, H = 270, L = 40, R = 12, T = 12, B = 42;
+  const x = scale(1, Math.max(n, 3), L + 4, W - R), y = scale(-ext, ext, H - B, T), c = (v) => Math.max(-ext, Math.min(ext, v));
+  let g = yAxis(niceTicks(-ext, ext, 6), y, L, W - R, (t) => (t > 0 ? "+" : "") + t);
+  niceTicks(1, n, 6).filter(Number.isInteger).forEach((t) => { g += `<text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t}</text>`; });
+  g += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">number of people so far (in the order they finished)</text>`;
+  const band = runs.filter((r) => isFinite(r.lo));
+  if (band.length) g += `<polygon points="${band.map((r) => `${x(r.k)},${y(c(r.hi))}`).concat(band.slice().reverse().map((r) => `${x(r.k)},${y(c(r.lo))}`)).join(" ")}" fill="var(--accent)" fill-opacity="0.15"/>`;
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
+  if (since !== null && since > 2) g += `<line x1="${x(since)}" x2="${x(since)}" y1="${T}" y2="${H - B}" stroke="var(--sig)" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="${x(since) + 4}" y="${T + 12}" style="fill:var(--sig);font-weight:600">significant from here on</text>`;
+  g += `<polyline points="${runs.map((r) => `${x(r.k)},${y(c(r.m))}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>`;
+  runs.forEach((r) => { g += `<circle cx="${x(r.k)}" cy="${y(c(r.m))}" r="6" fill="transparent" data-tip="After ${r.k} people: average difference ${sign(r.m)} (95% CI ${ciText(r.lo, r.hi)}, ${pEq(r.p)})"/>`; });
+  const last = runs[runs.length - 1];
+  g += `<text class="val" x="${x(last.k) - 4}" y="${y(c(last.m)) - 8}" text-anchor="end">${sign(last.m)}</text>`;
+  const ks = [...new Set([...[5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 175, 200, 250, 300].filter((k) => k < n), n])];
+  return chartCard("c-steady", title,
+    "The line is the average difference (Person − AI) using only the first so many people. The shaded band is its 95% confidence interval. With few people it jumps around; as more people answer it should level off and the band should get narrower.",
+    svg(W, H, title, g) +
+    numsTable(["People so far", "Average difference", "95% CI", "CI width", "p-value"],
+      ks.map((k) => runs.find((r) => r.k === k)).filter(Boolean).map((r) => [r.k, sign(r.m), ciText(r.lo, r.hi), fmt(r.hi - r.lo), pText(r.p)])));
+}
+function explainSteady(people) {
+  const { runs, since, n } = steadyRuns(people);
+  if (runs.length < 2) return [];
+  const last = runs[runs.length - 1], at10 = runs.find((r) => r.k === 10), half = runs.find((r) => r.k === Math.round(n / 2));
+  const w = last.hi - last.lo;
+  return [
+    `<strong>What it shows:</strong> with all ${n} people, the average difference is ${sign(last.m)} (95% CI ${ciText(last.lo, last.hi)}).` +
+      (half && half.k >= 5 && half.k < n ? ` Halfway through (${half.k} people) it was ${sign(half.m)}, and it has ${Math.abs(half.m - last.m) < 0.25 ? "barely moved since then. That's what a solid result looks like" : "moved " + fmt(Math.abs(half.m - last.m)) + " points since then, so it hasn't fully settled yet"}.` : ""),
+    last.p < 0.05 ? (since === 2 || since === null ? `It has been <strong>statistically significant the whole way</strong> (now ${pEq(last.p)}).` : `It has been <strong>statistically significant ever since person #${since}</strong>, and it stayed that way with every new person after that (now ${pEq(last.p)}).`)
+      : `<strong>It isn't statistically significant yet</strong> (${pEq(last.p)}). More people would make the band narrower and show whether there's a real difference.`,
+    at10 && n > 10 ? `<strong>The band gets narrower:</strong> after 10 people the 95% CI was ${fmt(at10.hi - at10.lo)} points wide; now it's ${fmt(w)} wide. Its width shrinks with √n, so to cut it in half you'd need about 4 times as many people (about ${4 * n}).` : "",
+    `This graph doesn't add a new test; it shows how the main result built up. The p-value at the end is the same as the main result.`
+  ];
+}
+
+/* the sign test: how many people rated "Person" higher, vs. a coin flip */
+function chartSign(people) {
+  const title = "How many people rated “Person” higher? (sign test)";
+  const s = signTest(both(people).map((p) => p.diff));
+  if (s.n < 2) return chartCard("c-sign", title, "", `<div class="empty">Not enough people yet.</div>`);
+  const W = 420, H = 250, L = 40, R = 12, T = 22, B = 40;
+  const pm = Array.from({ length: s.n + 1 }, (_, j) => binomPmf(j, s.n)), top = Math.max(...pm) * 1.12;
+  const x = scale(-0.5, s.n + 0.5, L, W - R), y = scale(0, top, H - B, T), bw = Math.max(1, x(1) - x(0) - (s.n > 60 ? 0.5 : 1));
+  let g = yAxis(niceTicks(0, top, 4), y, L, W - R, (t) => Math.round(t * 1000) / 10 + "%");
+  const far = Math.abs(s.pos - s.n / 2);
+  pm.forEach((v, j) => {
+    const tail = Math.abs(j - s.n / 2) >= far - 1e-9;
+    g += `<path d="${barPath(x(j) - bw / 2, y(0), bw, y(v))}" fill="${tail ? "var(--accent)" : "var(--neutral)"}" fill-opacity="${tail ? 0.9 : 0.55}"
+      data-tip="${j} of ${s.n} favoring “Person”: ${fmt(v * 100, 2)}% chance if it were a coin flip"/>`;
+  });
+  niceTicks(0, s.n, 6).filter(Number.isInteger).forEach((t) => { g += `<text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t}</text>`; });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>
+    <line x1="${x(s.pos)}" x2="${x(s.pos)}" y1="${T - 6}" y2="${y(0)}" stroke="${COLOR.Person}" stroke-width="3"/>
+    <text class="val" x="${x(s.pos)}" y="${T - 10}" text-anchor="${s.pos > s.n * 0.75 ? "end" : s.pos < s.n * 0.25 ? "start" : "middle"}" style="fill:${COLOR.Person}">yours: ${s.pos} of ${s.n}</text>
+    <text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">people (out of ${s.n}) who'd favor “Person” if it were a coin flip</text>`;
+  return chartCard("c-sign", title,
+    `Each person either rated the “Person” pieces higher or the “AI” pieces higher (${plural(s.ties, "person")} with no difference ${s.ties === 1 ? "is" : "are"} left out). The gray pile is how many would favor “Person” if each person were a 50/50 coin flip. Dark bars are at least as far from the middle as your result.`,
+    legend([["var(--neutral)", "closer to 50/50 than yours"], ["var(--accent)", "at least as lopsided as yours"]]) + svg(W, H, title, g) +
+    `<p class="muted small" style="margin:6px 0 0"><strong>${s.pos} of ${s.n} (${pct(s.pos, s.n)})</strong> rated the “Person” pieces higher. Exact binomial test: ${pEq(s.p)}.</p>` +
+    numsTable(["Person higher", "AI higher", "No difference (left out)", "n", "Share Person higher", "95% CI", "Exact p-value", "z", "z-test p-value"],
+      [[s.pos, s.neg, s.ties, s.n, pct(s.pos, s.n), `${Math.round(s.lo * 100)}% to ${Math.round(s.hi * 100)}%`, pText(s.p), fmt(s.z), pText(s.pz)]]));
+}
+function explainSign(people) {
+  const s = signTest(both(people).map((p) => p.diff));
+  if (s.n < 2) return [];
+  const big = s.n >= 20;
+  return [
+    `<strong>What it shows:</strong> leaving out the ${plural(s.ties, "person")} with no difference, ${s.pos} of ${s.n} people (${pct(s.pos, s.n)}) rated the “Person” pieces higher and ${s.neg} (${pct(s.neg, s.n)}) rated the “AI” pieces higher. If the label didn't matter, each person would be a 50/50 coin flip, so you'd expect about ${s.n % 2 ? fmt(s.n / 2, 1) : s.n / 2} each way.`,
+    s.p < 0.05 ? `<strong>Statistically significant</strong> (${pEq(s.p)}): a split this lopsided would almost never happen with coin flips, so more people really did favor the ${s.pos > s.neg ? "“Person”" : "“AI”"} label. The labels were assigned at random, so the label caused it.`
+               : `<strong>Not statistically significant</strong> (${pEq(s.p)}): a split like this could easily happen with coin flips, so it could be just luck.`,
+    `<strong>Why it's useful:</strong> it only asks “which way did each person lean?”, not by how much. One person with a huge difference can't pull it around, and it doesn't need the data to be bell-shaped. It's easy to explain: “${s.pos} out of ${s.n} people liked the ‘Person’ pieces more.”`,
+    `The 95% CI says the true share of people who favor “Person” is probably between ${Math.round(s.lo * 100)}% and ${Math.round(s.hi * 100)}%.` + (big ? ` The z-test in the table (one-proportion z-test against 50%) gives ${pEq(s.pz)}; it's an approximation of the exact test.` : ` With under 20 people, use the exact p-value, not the z-test.`),
+    `It usually has a slightly bigger p-value than the t-test because it throws away how big each difference was.`
+  ];
+}
+
+/* how good each piece is, ignoring the label */
+const SET_COLOR = { 1: "var(--accent)", 2: "var(--neutral)" };
+const pieceSet = (it) => (it.labelA === "Person" ? 1 : 2); // set 1 = "Person" for Group A, set 2 = "Person" for Group B
+function qualityGap(people) {
+  const ps = both(people), dA = ps.filter((p) => p.group === "A").map((p) => p.diff), dB = ps.filter((p) => p.group === "B").map((p) => p.diff);
+  const w = Stats.welch(dA, dB);
+  if (!isFinite(w.t)) return { w, nA: dA.length, nB: dB.length };
+  // Group A: set 1 − set 2 = label + quality. Group B: set 1 − set 2 = −label + quality.
+  const se = w.se / 2, ts = Stats.tinv(0.975, w.df), q = w.diff / 2, lab = (Stats.mean(dA) + Stats.mean(dB)) / 2, tl = lab / se;
+  return { w, nA: dA.length, nB: dB.length, q, qlo: q - ts * se, qhi: q + ts * se, lab, llo: lab - ts * se, lhi: lab + ts * se, lt: tl, lp: Stats.tTwoSided(tl, w.df) };
+}
+function chartQuality(people) {
+  const title = "How good each piece is, ignoring the label";
+  const rows = ITEMS.map((it) => {
+    const v = [];
+    people.forEach((p) => { const x = p.pieces.find((z) => z.key === it.key); if (x && x.rating !== null) v.push(x.rating); });
+    return { it, v, m: v.length ? Stats.mean(v) : NaN, ci: Stats.ci95(v), set: pieceSet(it) };
+  }).filter((r) => r.v.length).sort((a, b) => b.m - a.m);
+  if (!rows.length) return chartCard("c-quality", title, "", `<div class="empty">No ratings yet.</div>`);
+  const row = 28, W = 420, L = 104, R = 46, T = 6, B = 28, H = T + B + row * rows.length;
+  const x = scale(0, 10, L, W - R), bh = 16;
+  let g = [0, 2, 4, 6, 8, 10].map((t) => `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--grid)"/><text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">${t}</text>`).join("");
+  rows.forEach((r, i) => {
+    const cy = T + row * i + row / 2;
+    g += `<text x="${L - 8}" y="${cy + 4}" text-anchor="end" style="fill:var(--ink)">${esc(r.it.name)}</text>
+      <rect x="${x(0)}" y="${cy - bh / 2}" width="${x(r.m) - x(0)}" height="${bh}" rx="3" fill="${SET_COLOR[r.set]}" fill-opacity="0.85"
+        data-tip="${esc(r.it.name)} (${esc(r.it.type)}): ${fmt(r.m)} average from everyone (95% CI ${ciText(r.ci[0], r.ci[1])}, n = ${r.v.length})"/>` +
+      hWhisker(cy, x, r.ci, 0, 10, 4) + `<text class="val" x="${W - R + 6}" y="${cy + 4}">${fmt(r.m)}</text>`;
+  });
+  g += `<line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - B}" stroke="var(--muted)"/>`;
+  const qg = qualityGap(people), sets = [1, 2].map((s) => { const v = rows.filter((r) => r.set === s).flatMap((r) => r.v); return [`Set ${s}: “Person” for Group ${s === 1 ? "A" : "B"}`, ...statCells(v)]; });
+  return chartCard("c-quality", title,
+    "Every rating of each piece, from both groups together, so each piece's label was AI for about half the people and Person for the other half. Bar color shows which group saw it labeled “Person”. Black lines are 95% confidence intervals.",
+    legend([[SET_COLOR[1], "Set 1: Group A saw “Person”"], [SET_COLOR[2], "Set 2: Group B saw “Person”"]]) + svg(W, H, title, g) +
+    numsTable(["Piece", "Type", "Set", ...STAT_HEAD], rows.map((r) => [r.it.name, r.it.type, r.set, ...statCells(r.v)])) +
+    numsTable(["", ...STAT_HEAD], sets, "Show each set of 4 pieces") +
+    numsTable(["", "Estimate", "95% CI", "t", "df", "p-value"], isFinite(qg.w.t) ? [
+      ["Quality gap (Set 1 − Set 2)", sign(qg.q), ciText(qg.qlo, qg.qhi), fmt(qg.w.t), fmt(qg.w.df, 1), pText(qg.w.p)],
+      ["Label effect, with quality balanced out", sign(qg.lab), ciText(qg.llo, qg.lhi), fmt(qg.lt), fmt(qg.w.df, 1), pText(qg.lp)]] : [["Not enough people in each group yet", "–", "–", "–", "–", "–"]],
+      "Show how much of the Group A vs. Group B gap is the pieces"));
+}
+function explainQuality(people) {
+  const rows = ITEMS.map((it) => { const v = []; people.forEach((p) => { const x = p.pieces.find((z) => z.key === it.key); if (x && x.rating !== null) v.push(x.rating); }); return { it, m: v.length ? Stats.mean(v) : NaN }; }).filter((r) => isFinite(r.m)).sort((a, b) => b.m - a.m);
+  if (!rows.length) return [];
+  const qg = qualityGap(people);
+  return [
+    `<strong>What it shows:</strong> the best-liked piece was <strong>${esc(rows[0].it.name)}</strong> (${esc(rows[0].it.type.toLowerCase())}, ${fmt(rows[0].m)}) and the least-liked was <strong>${esc(rows[rows.length - 1].it.name)}</strong> (${esc(rows[rows.length - 1].it.type.toLowerCase())}, ${fmt(rows[rows.length - 1].m)}). Since every piece got each label about half the time, this is mostly about the writing itself.`,
+    !isFinite(qg.w.t) ? `Both groups need at least 2 people before the two sets of pieces can be compared.` :
+      `<strong>Group A vs. Group B:</strong> the 4 pieces Group A saw labeled “Person” (Set 1) were rated ${sign(qg.q)} points ${qg.q >= 0 ? "higher" : "lower"} than the other 4, apart from any label (${pEq(qg.w.p)}). ` +
+      (qg.w.p < 0.05 ? `That's <strong>statistically significant</strong>: in Group A the label and the better pieces pushed the same way, and in Group B they pushed against each other. That's exactly why the survey has two groups with opposite labels.`
+                     : `That's <strong>not statistically significant</strong>, so the two sets of pieces may be about equally good.`),
+    isFinite(qg.w.t) ? `<strong>The label effect with quality balanced out</strong> (the average of the two groups) is ${sign(qg.lab)} points (95% CI ${ciText(qg.llo, qg.lhi)}, ${pEq(qg.lp)}). It's close to the main result because the two groups are about the same size.` : "",
+    `There's no test for “is one piece better than another” here, because each person rated all 8 pieces, so the bars aren't independent. Overlapping error bars mean those two pieces could really be about equally good.`
+  ];
+}
+
+/* ---- the order people saw things in ---- */
+const byPos = (p) => p.pieces.filter((x) => x.rating !== null && x.pos >= 1 && x.pos <= 8).slice().sort((a, b) => a.pos - b.pos);
+function gapOf(list) {
+  const pe = list.filter((x) => x.label === "Person").map((x) => x.rating), ai = list.filter((x) => x.label === "AI").map((x) => x.rating);
+  return pe.length && ai.length ? Stats.mean(pe) - Stats.mean(ai) : null;
+}
+// dots + mean + 95% CI for two sets of 1 to 10 ratings, colored by label
+function ratingDots(id, title, sub, cats) {
+  const W = 420, H = 270, L = 36, R = 12, T = 12, B = 30, y = scale(1, 10, H - B, T), band = (W - L - R) / cats.length;
+  let g = yAxis([2, 4, 6, 8, 10], y, L, W - R);
+  cats.forEach((c, i) => {
+    const cx = L + band * i + band / 2;
+    c.vals.forEach((v, j) => {
+      const jx = cx + (((j * 0.618034) % 1) - 0.5) * band * 0.5, jy = (((j * 0.381966) % 1) - 0.5) * 6;
+      g += `<circle cx="${jx}" cy="${y(v) + jy}" r="3.5" fill="${c.color}" fill-opacity="0.35"/><circle cx="${jx}" cy="${y(v) + jy}" r="8" fill="transparent" data-tip="${esc(c.tips[j])}"/>`;
+    });
+    if (c.vals.length) {
+      const m = Stats.mean(c.vals), ci = Stats.ci95(c.vals);
+      g += whisker(cx, y, ci, 1, 10, 8).replace(/stroke-width="1.5"/, 'stroke-width="2"') +
+        `<rect x="${cx - 16}" y="${y(m) - 3}" width="32" height="6" rx="3" fill="${c.color}" stroke="var(--card)" stroke-width="2" data-tip="${esc(c.name)}: mean ${fmt(m)} (95% CI ${ciText(ci[0], ci[1])}), n = ${c.vals.length}"/>
+        <text class="val" x="${cx + 22}" y="${y(m) + 4}">${fmt(m)}</text>`;
+    }
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(c.name)} (n = ${c.vals.length})</text>`;
+  });
+  return chartCard(id, title, sub, svg(W, H, title, g));
+}
+function firstPieces(people) {
+  const out = { AI: [], Person: [], tips: { AI: [], Person: [] } };
+  people.forEach((p) => { const f = byPos(p)[0]; if (f && f.pos === 1) { out[f.label].push(f.rating); out.tips[f.label].push(`${p.id}: first piece was ${f.name} (${f.type.toLowerCase()}), rated ${f.rating}`); } });
+  return out;
+}
+function chartFirst(people) {
+  const title = "Only the first piece each person saw";
+  const f = firstPieces(people);
+  if (!f.AI.length && !f.Person.length) return chartCard("c-first", title, "", `<div class="empty">No ratings yet.</div>`);
+  const card = ratingDots("c-first", title,
+    "Each dot is one person's rating of the very first piece they saw, before they could notice that the labels change. The bar is the mean; the black line is its 95% confidence interval.",
+    ["AI", "Person"].map((lab) => ({ name: LABEL_NAME[lab], vals: f[lab], tips: f.tips[lab], color: COLOR[lab] })));
+  return card.replace(/<\/div>$/, numsTable(["Label", ...STAT_HEAD], ["AI", "Person"].map((lab) => [LABEL_NAME[lab], ...statCells(f[lab])])) +
+    numsTable(["Comparison", ...WELCH_HEAD], [welchCells(f.Person, f.AI, "Person − AI (first piece only)")], "Show the two-sample t-test") + "</div>");
+}
+function explainFirst(people) {
+  const f = firstPieces(people), w = Stats.welch(f.Person, f.AI);
+  if (!f.AI.length || !f.Person.length) return [`Both labels need someone whose first piece had that label.`];
+  return [
+    `<strong>What it shows:</strong> people whose first piece said “Written by a person” gave it ${fmt(Stats.mean(f.Person))} on average (n = ${f.Person.length}); people whose first piece said “Written by AI” gave it ${fmt(Stats.mean(f.AI))} (n = ${f.AI.length}). That's a difference of ${isFinite(w.diff) ? sign(w.diff) : "–"}.`,
+    `<strong>Why it matters:</strong> by the second piece, people might notice that the labels change and start comparing them. On the first piece they had seen only one label, so this is the cleanest test of the label by itself.`,
+    sigLine(w.p, Math.min(f.AI.length, f.Person.length), "difference between the labels", true).replace(" for people like the ones who took your survey", ", even before people had seen both labels"),
+    isFinite(w.p) && w.p >= 0.05 ? `Don't be surprised if this isn't significant even though the main result is: it uses only 1 rating per person (and compares different people), so it has much less data. If it points the same way as the main result, that still supports it.` : "",
+    `Different people's first pieces were different pieces, picked at random, so piece quality evens out as more people answer. It uses a two-sample t-test because the two bars are different people.`,
+    smallN(Math.min(f.AI.length, f.Person.length), "person in the smaller bar")
+  ];
+}
+
+function earlyLate(people) {
+  return both(people).map((p) => { const o = byPos(p); return { p, e: gapOf(o.filter((x) => x.pos <= 4)), l: gapOf(o.filter((x) => x.pos >= 5)) }; });
+}
+function chartEarlyLate(people) {
+  const title = "Does the label matter more early or late?";
+  const rows = earlyLate(people);
+  const cats = [["e", "Pieces 1–4"], ["l", "Pieces 5–8"]].map(([k, name]) => {
+    const r = rows.filter((z) => z[k] !== null);
+    return { name, vals: r.map((z) => z[k]), ids: r.map((z) => z.p.id), ci: Stats.ci95(r.map((z) => z[k])) };
+  });
+  if (!cats[0].vals.length && !cats[1].vals.length) return chartCard("c-earlylate", title, "", `<div class="empty">Not enough ratings yet.</div>`);
+  const pr = rows.filter((z) => z.e !== null && z.l !== null), ch = pr.map((z) => z.l - z.e);
+  const card = diffDotsChart("c-earlylate", title,
+    "Each person's difference (Person − AI) using only the first 4 pieces they saw, and only the last 4. Above the dashed line = rated “Person” higher. People whose first 4 pieces all had the same label are left out of the comparison (it happens about 3% of the time).", cats, people);
+  return card.replace(/<\/div>$/, numsTable(["", ...STAT_HEAD, ...T0_HEAD], [["Late − early", ...statCells(ch), ...tVs0Cells(ch)]], "Show the paired t-test comparing late with early") + "</div>");
+}
+function explainEarlyLate(people) {
+  const rows = earlyLate(people), pr = rows.filter((z) => z.e !== null && z.l !== null);
+  if (pr.length < 2) return [];
+  const e = Stats.mean(pr.map((z) => z.e)), l = Stats.mean(pr.map((z) => z.l)), t = Stats.pairedT(pr.map((z) => z.l - z.e));
+  return [
+    `<strong>What it shows:</strong> in the first 4 pieces people saw, the average gap was ${sign(e)} points; in the last 4 it was ${sign(l)} (n = ${pr.length} people with both).`,
+    t.p < 0.05 ? `<strong>Statistically significant change</strong> (${pEq(t.p)}): the label mattered ${Math.abs(l) > Math.abs(e) ? "<strong>more</strong> later on, maybe because people noticed the labels changing and started comparing them" : "<strong>less</strong> later on, maybe because people got used to the labels or stopped paying attention to them"}. The order was random, so the position caused this change.`
+               : `<strong>Not a statistically significant change</strong> (${pEq(t.p)}): the label seems to have mattered about the same early and late, so people didn't obviously get used to the labels or start reacting more to them.`,
+    `This is a paired t-test on each person's (late gap − early gap), because the same people are in both bars.`,
+    smallN(pr.length)
+  ];
+}
+
+function firstLabelRest(people) {
+  const out = { AI: [], Person: [] };
+  both(people).forEach((p) => {
+    const o = byPos(p);
+    if (!o.length || o[0].pos !== 1) return;
+    const rest = o.slice(1), gap = gapOf(rest);
+    if (gap !== null) out[o[0].label].push({ p, gap, avg: Stats.mean(rest.map((x) => x.rating)) });
+  });
+  return out;
+}
+function chartFirstLabel(people) {
+  const title = "Did the first piece's label change how they rated the rest?";
+  const f = firstLabelRest(people);
+  if (!f.AI.length && !f.Person.length) return chartCard("c-firstlabel", title, "", `<div class="empty">Not enough ratings yet.</div>`);
+  const cats = ["AI", "Person"].map((lab) => ({ name: `1st said ${lab}`, vals: f[lab].map((z) => z.gap), ids: f[lab].map((z) => z.p.id), ci: Stats.ci95(f[lab].map((z) => z.gap)) }));
+  const card = diffDotsChart("c-firstlabel", title,
+    "People are split by the label on the first piece they saw. Each dot is that person's difference (Person − AI) on the other 7 pieces. If the first label set the tone, the two bars would be different.", cats, people);
+  const avg = (lab) => f[lab].map((z) => z.avg), gap = (lab) => f[lab].map((z) => z.gap);
+  return card.replace(/<\/div>$/,
+    numsTable(["First piece's label", ...STAT_HEAD], ["AI", "Person"].map((lab) => [LABEL_NAME[lab], ...statCells(avg(lab))]), "Show each person's average rating of the other 7 pieces") +
+    numsTable(["Comparison", ...WELCH_HEAD], [welchCells(gap("Person"), gap("AI"), "Gap on the rest: 1st Person − 1st AI"), welchCells(avg("Person"), avg("AI"), "Average of the rest: 1st Person − 1st AI")],
+      "Show the two-sample t-tests") + "</div>");
+}
+function explainFirstLabel(people) {
+  const f = firstLabelRest(people);
+  if (!f.AI.length || !f.Person.length) return [`Both labels need someone whose first piece had that label.`];
+  const g = (lab) => f[lab].map((z) => z.gap), a = (lab) => f[lab].map((z) => z.avg);
+  const wg = Stats.welch(g("Person"), g("AI")), wa = Stats.welch(a("Person"), a("AI"));
+  return [
+    `<strong>What it shows:</strong> people whose first piece said “AI” (n = ${f.AI.length}) had a gap of ${sign(Stats.mean(g("AI")))} on the other 7 pieces; people whose first piece said “Person” (n = ${f.Person.length}) had a gap of ${sign(Stats.mean(g("Person")))}.`,
+    !isFinite(wg.p) ? "" : wg.p < 0.05 ? `<strong>Statistically significant</strong> (${pEq(wg.p)}): the first label changed how much the label mattered for the rest. ${Math.abs(Stats.mean(g("AI"))) > Math.abs(Stats.mean(g("Person"))) ? "Seeing “AI” first made the gap bigger" : "Seeing “Person” first made the gap bigger"}. The first label was random, so it caused this.`
+      : `<strong>Not statistically significant</strong> (${pEq(wg.p)}): no convincing sign that the first label changed how much the label mattered for the rest. People reacted to the labels about the same way no matter which one they saw first.`,
+    !isFinite(wa.p) ? "" : `<strong>Overall ratings of the rest:</strong> people who saw “Person” first averaged ${fmt(Stats.mean(a("Person")))} on the other 7, and people who saw “AI” first averaged ${fmt(Stats.mean(a("AI")))} (${pEq(wa.p)}${wa.p < 0.05 ? ", statistically significant: the first label changed how generous people were overall" : ", not statistically significant"}).`,
+    `Careful: the “rest” isn't perfectly balanced. People who saw “AI” first have 3 “AI” pieces and 4 “Person” pieces left (and the other way around for “Person” first). That's why the main test compares each person's own gap on the rest, not just their average rating.`,
+    smallN(Math.min(f.AI.length, f.Person.length), "person in the smaller bar")
+  ];
+}
+
+function switchCells(people) {
+  const c = {}, add = (k, v, tip) => { (c[k] = c[k] || { v: [], tips: [] }).v.push(v); c[k].tips.push(tip); };
+  people.forEach((p) => {
+    const o = byPos(p);
+    for (let i = 1; i < o.length; i++) {
+      if (o[i].pos !== o[i - 1].pos + 1) continue;
+      add(o[i].label + "|" + (o[i].label === o[i - 1].label ? "same" : "switch"), o[i].rating, `${p.id}: ${o[i].name}, rated ${o[i].rating}`);
+    }
+  });
+  ["AI|same", "AI|switch", "Person|same", "Person|switch"].forEach((k) => { c[k] = c[k] || { v: [], tips: [] }; });
+  return c;
+}
+function chartSwitch(people) {
+  const title = "After the same label vs. after a switch";
+  const c = switchCells(people);
+  if (!Object.values(c).some((z) => z.v.length)) return chartCard("c-switch", title, "", `<div class="empty">Not enough ratings yet.</div>`);
+  const W = 420, H = 286, L = 30, R = 8, T = 12, B = 46, y = scale(0, 10, H - B, T), band = (W - L - R) / 2, bw = Math.min(56, band * 0.34);
+  let g = yAxis([0, 2, 4, 6, 8, 10], y, L, W - R);
+  ["AI", "Person"].forEach((lab, li) => {
+    const cx = L + band * li + band / 2;
+    ["same", "switch"].forEach((k, ki) => {
+      const v = c[lab + "|" + k].v, x0 = ki === 0 ? cx - bw - 2 : cx + 2;
+      if (!v.length) return;
+      const m = Stats.mean(v), ci = Stats.ci95(v);
+      g += `<path d="${barPath(x0, y(0), bw, y(m))}" fill="${COLOR[lab]}" fill-opacity="${k === "same" ? 0.45 : 1}"
+        data-tip="${LABEL_NAME[lab]}, right after ${k === "same" ? "a piece with the same label" : "a piece with the other label"}: mean ${fmt(m)} (95% CI ${ciText(ci[0], ci[1])}, n = ${v.length} ratings)"/>` +
+        whisker(x0 + bw / 2, y, ci, 0, 10, 4) + `<text x="${x0 + bw / 2}" y="${y(0) - 6}" text-anchor="middle" style="fill:#fff;font-weight:600">${k === "same" ? "same" : "switch"}</text>`;
+    });
+    g += `<text x="${cx}" y="${H - 24}" text-anchor="middle">${LABEL_NAME[lab]}</text>` + markSvg(cx, H - 6, Stats.welch(c[lab + "|switch"].v, c[lab + "|same"].v).p, "middle", true);
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`;
+  const rows = ["AI", "Person"].flatMap((lab) => ["same", "switch"].map((k) => [LABEL_NAME[lab], k === "same" ? "After the same label" : "After a switch", ...statCells(c[lab + "|" + k].v)]));
+  return chartCard("c-switch", title,
+    "Every rating except each person's first, split by whether the piece just before it had the same label (lighter bar) or the other label (darker bar). Black lines are 95% confidence intervals.",
+    legend([[COLOR.AI, "AI label"], [COLOR.Person, "Person label"]]) + svg(W, H, title, g) + MARK_KEY +
+    numsTable(["Label", "Piece before it", ...STAT_HEAD], rows) +
+    numsTable(["Comparison", ...WELCH_HEAD], ["AI", "Person"].map((lab) => welchCells(c[lab + "|switch"].v, c[lab + "|same"].v, `${LABEL_NAME[lab]}: switch − same`)), "Show the two-sample t-tests"));
+}
+function explainSwitch(people) {
+  const c = switchCells(people), m = (k) => (c[k].v.length ? Stats.mean(c[k].v) : NaN);
+  if (!c["AI|switch"].v.length || !c["Person|switch"].v.length) return [];
+  const gs = m("Person|same") - m("AI|same"), gw = m("Person|switch") - m("AI|switch");
+  const w = ["AI", "Person"].map((lab) => ({ lab, w: Stats.welch(c[lab + "|switch"].v, c[lab + "|same"].v) }));
+  const sig = w.filter((z) => z.w.p < 0.05);
+  return [
+    `<strong>What it shows:</strong> right after a piece with the <em>other</em> label, “Person” pieces got ${fmt(m("Person|switch"))} and “AI” pieces got ${fmt(m("AI|switch"))}, a gap of ${sign(gw)}. Right after a piece with the <em>same</em> label, the gap was ${sign(gs)} (${fmt(m("Person|same"))} vs. ${fmt(m("AI|same"))}).`,
+    isFinite(gw) && isFinite(gs) ? (Math.abs(gw) > Math.abs(gs) + 0.2 ? `The gap is <strong>bigger right after a switch</strong>. That would fit a “contrast” effect: seeing the other label just before makes people notice the label more. (The tests below say whether each label's change is more than luck.)`
+      : Math.abs(gs) > Math.abs(gw) + 0.2 ? `The gap is <strong>bigger after the same label</strong>, so seeing a few of the same label in a row might build up the effect.`
+      : `The gap is <strong>about the same</strong> either way, so switching labels doesn't seem to change how much the label matters.`) : "",
+    sig.length ? `<strong>Statistically significant</strong> (p below 0.05) for the ${sig.map((z) => LABEL_NAME[z.lab]).join(" and ")}: ${sig.map((z) => `a switch changed its rating by ${sign(z.w.diff)} (${pEq(z.w.p)})`).join("; ")}. The order was random, so a switch caused this.`
+               : `<strong>Neither label is statistically significant</strong> (${w.map((z) => `${LABEL_NAME[z.lab]} ${pEq(z.w.p)}`).join(", ")}): a switch didn't convincingly change ratings, so it could be just luck.`,
+    `<strong>Careful:</strong> these tests treat every rating as separate, but each person gives up to 7 of them, so the p-values are a bit too optimistic. Treat a result near 0.05 as “maybe”.`,
+    manyTests(2)
+  ];
+}
+
+Object.assign(V, {
+  steady: (ps) => {
+    const { runs, since, n } = steadyRuns(ps);
+    if (runs.length < 2) return pill("none", "Not enough data to test yet");
+    const last = runs[runs.length - 1];
+    return last.p < 0.05 ? pill("sig", `✓ Statistically significant with all ${n} people (${pEq(last.p)})` + (since > 2 ? `, and it has stayed that way since person #${since}` : `, the whole way`))
+                         : pill("luck", `✗ Not statistically significant yet with ${n} people (${pEq(last.p)}): could be just luck`);
+  },
+  sign: (ps) => { const s = signTest(both(ps).map((p) => p.diff)); return vTest(s.p, s.n, { prefix: "Sign test" }); },
+  quality: (ps) => { const q = qualityGap(ps); return vTest(q.w.p, Math.min(q.nA, q.nB), { prefix: "Gap between the two sets of pieces" }); },
+  first: (ps) => { const f = firstPieces(ps); return vTest(Stats.welch(f.Person, f.AI).p, Math.min(f.AI.length, f.Person.length), { prefix: "First piece only" }); },
+  earlylate: (ps) => { const pr = earlyLate(ps).filter((z) => z.e !== null && z.l !== null), t = Stats.pairedT(pr.map((z) => z.l - z.e)); return vTest(t.p, t.n, { prefix: "Early vs. late" }); },
+  firstlabel: (ps) => { const f = firstLabelRest(ps), g = (lab) => f[lab].map((z) => z.gap); return vTest(Stats.welch(g("Person"), g("AI")).p, Math.min(f.AI.length, f.Person.length), { prefix: "Gap on the rest, 1st AI vs. 1st Person" }); },
+  switch: (ps) => { const c = switchCells(ps); return vMany(["AI", "Person"].map((lab) => ({ name: LABEL_NAME[lab], p: Stats.welch(c[lab + "|switch"].v, c[lab + "|same"].v).p })), "labels"); }
+});
+
 /* ===================== choosing which graphs to show, and the report ===================== */
 const HIDE_KEY = "qrs_dash_hidden_v1", TITLE_KEY = "qrs_dash_report_title_v1";
 const OTHER_PARTS = [["counts", "Counts"], ["quit", "Where people quit"], ["mainResult", "Main result box"], ["checkSec", "Check your work (t-test)"]];
@@ -2109,7 +2464,10 @@ function graphsSection() {
     ${mainResult(ps)}
     ${glossary()}
     <h3 style="margin-top:18px">The label effect</h3>
-    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps), () => V.label(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps), () => V.label(ps))}${withExplain(chartSim(ps), () => explainSim(ps), () => V.sim(ps))}${withExplain(chartBox(ps), () => explainBoxplot(ps), () => V.box(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps), () => V.group(ps))}${withExplain(chartByType(ps), () => explainTypes(ps), () => V.type(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps), () => V.piece(ps))}${withExplain(chartPosition(ps), () => explainPosition(ps), () => V.position(ps))}${withExplain(chartDist(ps), () => explainDist(ps), V.dist)}</div>
+    <div class="charts">${withExplain(chartByLabel(ps), () => explainLabel(ps), () => V.label(ps))}${withExplain(chartDiffs(ps), () => explainDiffs(ps), () => V.label(ps))}${withExplain(chartSim(ps), () => explainSim(ps), () => V.sim(ps))}${withExplain(chartSign(ps), () => explainSign(ps), () => V.sign(ps))}${withExplain(chartSteady(ps), () => explainSteady(ps), () => V.steady(ps))}${withExplain(chartBox(ps), () => explainBoxplot(ps), () => V.box(ps))}${withExplain(chartGroups(ps), () => explainGroups(ps), () => V.group(ps))}${withExplain(chartByType(ps), () => explainTypes(ps), () => V.type(ps))}${withExplain(chartPieces(ps), () => explainPieces(ps), () => V.piece(ps))}${withExplain(chartQuality(ps), () => explainQuality(ps), () => V.quality(ps))}${withExplain(chartDist(ps), () => explainDist(ps), V.dist)}</div>
+    <h3 style="margin-top:24px">The order people saw things in</h3>
+    <p class="muted small group-note">Every person saw the 8 pieces in a random order, so the order is assigned at random just like the label. A significant result here means the order <strong>caused</strong> it.</p>
+    <div class="charts">${withExplain(chartPosition(ps), () => explainPosition(ps), () => V.position(ps))}${withExplain(chartFirst(ps), () => explainFirst(ps), () => V.first(ps))}${withExplain(chartEarlyLate(ps), () => explainEarlyLate(ps), () => V.earlylate(ps))}${withExplain(chartFirstLabel(ps), () => explainFirstLabel(ps), () => V.firstlabel(ps))}${withExplain(chartSwitch(ps), () => explainSwitch(ps), () => V.switch(ps))}</div>
     <h3 style="margin-top:24px">Who it affected most</h3>
     <div class="charts">${withExplain(chartByAiUse(ps), () => explainChoice(ps, AI_USE_OPTIONS, (p) => p.aiUse, "AI use", AI_USE_OPTIONS), () => V.choice(ps, (p) => p.aiUse, AI_USE_OPTIONS))}${withExplain(chartByAge(ps), () => explainChoice(ps, AGE_OPTIONS, (p) => p.age, "age", AGE_OPTIONS.slice(0, 6)), () => V.choice(ps, (p) => p.age, AGE_OPTIONS.slice(0, 6)))}${withExplain(chartAgeAi(ps), () => explainAgeAi(ps), () => V.ageai(ps))}${withExplain(chartAgeAiDiff(ps), () => explainAgeAiDiff(ps), () => V.ageaidiff(ps))}${withExplain(chartGenerous(ps), () => explainGenerous(ps), () => V.generous(ps))}</div>
     <h3 style="margin-top:24px">Checking the experiment</h3>

@@ -12,6 +12,18 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: 7 more graphs (version 2.11)
+- **The label effect** has 3 new graphs:
+  - **How many people rated “Person” higher? (sign test):** an exact binomial test of how many people leaned each way, compared with 50/50 coin flips.
+  - **Does the result hold steady as more people answer?:** the average difference and its 95% CI after each new person, in the order they finished, with a line where it became significant for good.
+  - **How good each piece is, ignoring the label:** each piece's average from everyone. It also splits the Group A vs. Group B gap into how good the pieces are and the label effect.
+- **New section, "The order people saw things in."** The order was random, so these graphs can show cause and effect. It holds the position graph (moved here) and 4 new ones:
+  - **Only the first piece each person saw:** before anyone could notice that the labels change (two-sample t-test).
+  - **Does the label matter more early or late?:** each person's gap in their first 4 pieces vs. their last 4 (paired t-test).
+  - **Did the first piece's label change how they rated the rest?:** people split by their first label, comparing their gap and their average on the other 7 pieces.
+  - **After the same label vs. after a switch:** ratings right after a piece with the same label vs. the other label, for each label.
+- Each new graph has a significance badge, a "What does this mean?" box and full number tables, and shows up in the chooser and the report.
+
 ### Dashboard: wording fix (version 2.10.1)
 - Very small p-values now read "p < 0.001" instead of "p = < 0.001" under the Mean rating by label graph and in a few hover tips.
 
