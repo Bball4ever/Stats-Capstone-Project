@@ -427,6 +427,78 @@ test("simulation, boxplot, rating spread, and age vs. AI use (numbers worked by 
   await context.close();
 });
 
+test("choosing which graphs to show, and downloading a report of just those", async () => {
+  const { page, errors, context } = await openDash(createForm());
+  await page.click("#demo");
+  await page.waitForSelector("#chooser input");
+  const total = await page.locator("#graphs .chart").count();
+  assert.equal(await page.textContent("#shownCount"), `${total} of ${total} graphs shown`);
+  const visible = () => page.$$eval("#graphs .chart", (cs) => cs.filter((c) => getComputedStyle(c).display !== "none").map((c) => c.id));
+
+  // "Hide" on a graph hides it and unticks its box; ticking the box brings it back.
+  await page.click("#c-type .hide-btn");
+  assert.ok(!(await visible()).includes("c-type"));
+  assert.equal(await page.isChecked('#chooser input[data-part="c-type"]'), false);
+  await page.check('#chooser input[data-part="c-type"]');
+  assert.ok((await visible()).includes("c-type"));
+
+  // "Only statistically significant" keeps exactly the graphs with a green "statistically significant" badge.
+  await page.click("#pickSig");
+  const sig = await page.$$eval("#graphs .chart", (cs) => cs.filter((c) => [...c.querySelectorAll(".verdict.sig")].some((v) => /statistically significant/i.test(v.textContent))).map((c) => c.id));
+  assert.ok(sig.length >= 1);
+  assert.deepEqual(await visible(), sig);
+  // ...then add one that isn't significant, to show it next to them.
+  await page.check('#chooser input[data-part="c-label"]');
+  const chosen = await visible();
+  assert.ok(chosen.includes("c-label"));
+  // A whole section with nothing shown hides its heading too.
+  const headings = await page.$$eval("#graphs > h3", (hs) => hs.filter((h) => getComputedStyle(h).display !== "none").map((h) => h.textContent));
+  assert.ok(headings.length < 4, "empty sections' headings are hidden: " + headings);
+  // Other parts can be hidden too.
+  await page.uncheck('#chooser input[data-part="quit"]');
+  assert.equal(await page.isVisible("#quit"), false);
+  // What's hidden survives switching to Everyone (which redraws the page).
+  await page.click("#fAll");
+  await page.waitForSelector("#chooser input");
+  await page.click("#fFin");
+  await page.waitForSelector("#chooser input");
+  assert.deepEqual(await visible(), chosen);
+  assert.equal(await page.isVisible("#quit"), false);
+
+  // The report has the title, exactly the chosen graphs (with badges, explanations and numbers opened up), and nothing else.
+  await page.fill("#repTitle", "My <stats> project");
+  const rep = await download(page, "#dlReport");
+  assert.match(rep.name, /^survey-report-\d{4}-\d{2}-\d{2}\.html$/);
+  const html = rep.text;
+  assert.match(html, /<title>My &lt;stats&gt; project<\/title>/);
+  assert.equal((html.match(/<div class="chart"/g) || []).length, chosen.length, "one chart per chosen graph");
+  assert.equal((html.match(/<svg /g) || []).length, chosen.length);
+  assert.ok(html.includes("Mean rating by label"));
+  assert.ok(!html.includes("Mean rating by label, for each type") || chosen.includes("c-type"));
+  assert.ok(html.includes("Counts") && !html.includes("Where people quit"), "counts in, the hidden quit section out");
+  assert.ok(html.includes("Check your work"));
+  assert.ok(!html.includes("Everyone's data") && !/<table[^>]*id="people"/.test(html), "no one's individual answers");
+  assert.ok(!/class="hide-btn"/.test(html) && !/<input/.test(html), "no buttons or boxes from the dashboard");
+  assert.ok(!/<details(?![^>]*open)/.test(html), "everything is opened up");
+  assert.ok(!/data-tip=/.test(html));
+  assert.ok(/<script/.test(html) === false, "the report runs no scripts");
+  // The report opens on its own, with no errors.
+  const r = await context.newPage();
+  const rErrors = [];
+  r.on("pageerror", (e) => rErrors.push(String(e)));
+  await r.setContent(html);
+  assert.equal(await r.locator(".chart").count(), chosen.length);
+  assert.equal(await r.textContent("h1"), "My <stats> project");
+  assert.deepEqual(rErrors, []);
+  await r.close();
+
+  // "Show all" brings everything back.
+  await page.click("#pickAll");
+  assert.equal(await page.textContent("#shownCount"), `${total} of ${total} graphs shown`);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("pasting answers copied out of Google Sheets (Ctrl+A, Ctrl+C, Ctrl+V)", async () => {
   const { page, errors, log, context } = await openDash(createForm());
   // Nothing useful pasted: a clear message.

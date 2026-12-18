@@ -131,6 +131,21 @@
   .main-result.sig .mr-verdict { color: var(--sig); }
   .main-result.luck .mr-verdict { color: var(--luck); }
   details.explain { margin-top: 10px; }
+  .is-hidden { display: none !important; }
+  .hide-btn { float: right; margin: -4px -4px 6px 10px; font: inherit; font-size: 0.78rem; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); cursor: pointer; }
+  .hide-btn:hover { color: var(--ink); border-color: var(--muted); }
+  .chooser { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+  .chooser > summary { font-weight: 700; cursor: pointer; color: var(--accent); }
+  .pick-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 20px; }
+  .pick-cols fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .pick-cols legend { font-weight: 700; font-size: 0.9rem; padding: 0; margin-bottom: 4px; }
+  .pick { display: flex; align-items: center; gap: 7px; font-size: 0.9rem; padding: 3px 0; cursor: pointer; }
+  .pick input { margin: 0; flex: none; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; flex: none; }
+  .dot.sig { background: var(--sig); }
+  .dot.luck { background: var(--luck); }
+  .dot.none { background: var(--neutral); }
+  .small-btn { padding: 6px 12px; font-size: 0.88rem; }
   details.explain > summary { font-weight: 700; font-size: 0.95rem; cursor: pointer; color: var(--accent); }
   .explain-body { margin-top: 8px; padding: 10px 12px; background: var(--grid); border-radius: 10px; font-size: 0.92rem; line-height: 1.5; }
   .explain-body p { margin: 0 0 8px; }
@@ -177,7 +192,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.8"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.9"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -1840,6 +1855,178 @@ Object.assign(V, {
   generous: (ps) => { const b = both(ps), f = Stats.linreg(b.map((p) => Stats.mean(p.aiRatings.concat(p.personRatings))), b.map((p) => p.diff)); return vTest(f.p, f.n - 1, { prefix: "Trend", assoc: true }); }
 });
 
+/* ===================== choosing which graphs to show, and the report ===================== */
+const HIDE_KEY = "qrs_dash_hidden_v1", TITLE_KEY = "qrs_dash_report_title_v1";
+const OTHER_PARTS = [["counts", "Counts"], ["quit", "Where people quit"], ["mainResult", "Main result box"], ["checkSec", "Check your work (t-test)"]];
+let hiddenParts = new Set((() => { try { return JSON.parse(localStorage.getItem(HIDE_KEY)) || []; } catch (e) { return []; } })());
+function saveHidden() { try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hiddenParts])); } catch (e) {} }
+
+// The graphs in page order, grouped under their headings ("The label effect", ...).
+function graphGroups() {
+  const out = [];
+  let cur = null;
+  document.querySelectorAll("#graphs > h3, #graphs > p.group-note, #graphs > .charts").forEach((el) => {
+    if (el.tagName === "H3") { cur = { title: el.textContent, heading: el, extras: [], charts: [] }; out.push(cur); }
+    else if (cur && el.classList.contains("group-note")) cur.extras.push(el);
+    else if (cur) { cur.box = el; cur.charts = [...el.querySelectorAll(":scope > .chart")]; }
+  });
+  return out;
+}
+// green = statistically significant, amber = could be luck, gray = no test / not enough data / a condition check
+function chartStatus(card) {
+  if ([...card.querySelectorAll(".verdict.sig")].some((v) => /statistically significant/i.test(v.textContent))) return "sig";
+  if ([...card.querySelectorAll(".verdict.luck")].some((v) => /could be just luck/.test(v.textContent))) return "luck";
+  return "none";
+}
+const STATUS_WORD = { sig: "statistically significant", luck: "could be just luck", none: "no test, or a check" };
+
+function applyHidden() {
+  const groups = graphGroups();
+  let shownCharts = 0, total = 0;
+  groups.forEach((g) => {
+    let any = false;
+    g.charts.forEach((c) => { const h = hiddenParts.has(c.id); c.classList.toggle("is-hidden", h); total++; if (!h) { any = true; shownCharts++; } });
+    [g.heading, ...g.extras, g.box].forEach((el) => el && el.classList.toggle("is-hidden", !any));
+  });
+  OTHER_PARTS.forEach(([id]) => { const el = document.getElementById(id); if (el) el.classList.toggle("is-hidden", hiddenParts.has(id)); });
+  document.querySelectorAll("#chooser input[data-part]").forEach((cb) => { cb.checked = !hiddenParts.has(cb.dataset.part); });
+  const c = document.getElementById("shownCount");
+  if (c) c.textContent = `${shownCharts} of ${total} graphs shown`;
+  const b = document.getElementById("dlReport");
+  if (b) b.textContent = `Download report (${shownCharts} graph${shownCharts === 1 ? "" : "s"})`;
+  const none = document.getElementById("noneShown");
+  if (none) none.hidden = shownCharts > 0;
+}
+
+function wireChooser() {
+  const box = document.getElementById("chooser");
+  if (!box) return;
+  const groups = graphGroups();
+  const item = (id, text, status) => `<label class="pick"><input type="checkbox" data-part="${esc(id)}">` +
+    (status ? `<span class="dot ${status}" title="${STATUS_WORD[status]}"></span>` : "") + `${esc(text)}</label>`;
+  box.innerHTML = `<details class="chooser" open><summary>Choose which graphs to show (<span id="shownCount"></span>)</summary>
+    <div class="row" style="margin:10px 0">
+      <button class="btn ghost small-btn" type="button" id="pickAll">Show all</button>
+      <button class="btn ghost small-btn" type="button" id="pickNone">Hide all</button>
+      <button class="btn ghost small-btn" type="button" id="pickSig">Only statistically significant</button>
+    </div>
+    <p class="muted small" style="margin:0 0 8px"><span class="dot sig"></span>statistically significant · <span class="dot luck"></span>could be just luck · <span class="dot none"></span>no test (or a check of the experiment)</p>
+    <div class="pick-cols">
+      ${groups.map((g) => `<fieldset><legend>${esc(g.title)}</legend>${g.charts.map((c) => item(c.id, c.querySelector("h3").textContent, chartStatus(c))).join("")}</fieldset>`).join("")}
+      <fieldset><legend>Other parts of the page</legend>${OTHER_PARTS.map(([id, t]) => item(id, t)).join("")}</fieldset>
+    </div>
+    <p class="muted small" style="margin:8px 0 0">What you hide stays hidden on this device, even after loading newer answers. The report at the bottom only includes what's shown.</p></details>`;
+  box.querySelectorAll("input[data-part]").forEach((cb) => {
+    cb.onchange = () => { if (cb.checked) hiddenParts.delete(cb.dataset.part); else hiddenParts.add(cb.dataset.part); saveHidden(); applyHidden(); };
+  });
+  const allCharts = () => groups.flatMap((g) => g.charts);
+  document.getElementById("pickAll").onclick = () => { allCharts().forEach((c) => hiddenParts.delete(c.id)); saveHidden(); applyHidden(); };
+  document.getElementById("pickNone").onclick = () => { allCharts().forEach((c) => hiddenParts.add(c.id)); saveHidden(); applyHidden(); };
+  document.getElementById("pickSig").onclick = () => {
+    allCharts().forEach((c) => { if (chartStatus(c) === "sig") hiddenParts.delete(c.id); else hiddenParts.add(c.id); });
+    saveHidden(); applyHidden();
+  };
+  // a small "Hide" button on every graph
+  allCharts().forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "hide-btn"; b.textContent = "Hide"; b.setAttribute("aria-label", "Hide this graph: " + c.querySelector("h3").textContent);
+    b.onclick = () => { hiddenParts.add(c.id); saveHidden(); applyHidden(); };
+    c.prepend(b);
+  });
+  applyHidden();
+}
+
+function reportSection() {
+  let t = "";
+  try { t = localStorage.getItem(TITLE_KEY) || ""; } catch (e) {}
+  return `<section class="card" id="reportSec"><h2>Download a report</h2>
+    <p class="muted">Makes one file with everything that's shown on this page right now: the counts, the main result, every graph you haven't hidden (each with its badge, “What does this mean?” and its numbers), and the t-test. It leaves out “Everyone's data”, so no one's individual answers are in it.</p>
+    <label class="small" for="repTitle"><strong>Report title</strong></label>
+    <input id="repTitle" type="text" maxlength="140" value="${esc(t || "Does an “AI” label change how people rate writing?")}" style="display:block;width:100%;max-width:560px;margin:4px 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--card);color:var(--ink)">
+    <p class="muted small" id="noneShown" hidden>Every graph is hidden, so the report will only have the other parts that are shown.</p>
+    <button class="btn" type="button" id="dlReport">Download report</button>
+    <p class="muted small" style="margin:10px 0 0">The report is a web page file (.html). Open it from your Downloads, then use its <strong>Print / Save as PDF</strong> button (or Ctrl+P) to make a PDF you can hand in or share.</p></section>`;
+}
+function wireReport() {
+  const input = document.getElementById("repTitle"), btn = document.getElementById("dlReport");
+  if (!btn) return;
+  input.oninput = () => { try { localStorage.setItem(TITLE_KEY, input.value); } catch (e) {} };
+  btn.onclick = () => {
+    const title = input.value.trim() || "Survey results";
+    const day = new Date().toISOString().slice(0, 10);
+    download(`survey-report-${day}.html`, buildReport(title), "text/html;charset=utf-8");
+  };
+}
+
+// A copy of a part of the page, ready for the report: everything opened up, no buttons or hover text.
+function reportCopy(el) {
+  const c = el.cloneNode(true);
+  c.classList.remove("is-hidden");
+  c.querySelectorAll(".hide-btn, button, input, .seg").forEach((x) => x.remove());
+  c.querySelectorAll("details").forEach((d) => d.setAttribute("open", ""));
+  if (c.tagName === "DETAILS") c.setAttribute("open", "");
+  c.querySelectorAll("[data-tip]").forEach((x) => x.removeAttribute("data-tip"));
+  c.querySelectorAll("[id]").forEach((x) => x.removeAttribute("id"));
+  c.removeAttribute("id");
+  return c.outerHTML;
+}
+function buildReport(title) {
+  const styles = [...document.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+  const light = (styles.match(/:root\s*\{[^}]*\}/) || [""])[0]; // the light colors, so the report always prints on white
+  const extra = `
+    body { background: #fff; }
+    .report { max-width: 980px; margin: 0 auto; padding: 24px 16px 40px; }
+    .report h1 { margin: 0 0 4px; }
+    .report .meta { color: var(--muted); margin: 0 0 16px; }
+    .report .card { margin-bottom: 16px; }
+    .report .charts { margin-top: 10px; }
+    .is-hidden { display: none !important; }
+    @media print {
+      .noprint { display: none !important; }
+      .report { padding: 0; max-width: none; }
+      .card { break-inside: auto; border: 0; padding: 0; box-shadow: none; }
+      .charts { display: block; }
+      .chart { break-inside: auto; margin: 0 0 14px; }
+      .chart svg { max-width: 560px; margin: 0 auto; break-inside: avoid; }
+      .chart h3, .report h2, .report h3 { break-after: avoid; }
+      .main-result, .tile, .verdict, .explain-body p, tr, .legend { break-inside: avoid; }
+      details.nums .tscroll, .tablewrap { overflow: visible !important; max-height: none !important; }
+      details.nums td, details.nums th, table td, table th { white-space: normal !important; }
+      table { font-size: 0.72rem; width: auto; max-width: 100%; }
+    }`;
+  const parts = [];
+  const vis = (id) => { const el = document.getElementById(id); return el && !hiddenParts.has(id) ? el : null; };
+  const filterText = filterAll ? "everyone who started (including people who didn't finish)" : "people who finished";
+  if (vis("counts")) parts.push(reportCopy(vis("counts")));
+  if (vis("quit")) parts.push(reportCopy(vis("quit")));
+  const graphs = [];
+  if (vis("mainResult")) graphs.push(reportCopy(vis("mainResult")));
+  graphGroups().forEach((g) => {
+    const shownCharts = g.charts.filter((c) => !hiddenParts.has(c.id));
+    if (!shownCharts.length) return;
+    graphs.push(`<h3 style="margin-top:18px">${esc(g.title)}</h3>` + g.extras.map(reportCopy).join("") +
+      `<div class="charts">${shownCharts.map(reportCopy).join("")}</div>`);
+  });
+  if (graphs.length) parts.push(`<section class="card"><h2>Graphs</h2><p class="muted">Showing ${filterText}.</p>${graphs.join("")}</section>`);
+  if (vis("checkSec")) parts.push(reportCopy(vis("checkSec")));
+  const gl = document.querySelector("#graphs details.glossary");
+  if (gl) parts.push(`<section class="card glossary"><h2>What the stats mean</h2>${[...gl.children].filter((x) => x.tagName !== "SUMMARY").map(reportCopy).join("")}</section>`);
+  const src = D.source === "demo" ? "made-up demo data" : `${esc(D.fileName)} (${D.saves} saves)`;
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">
+<title>${esc(title)}</title>
+<style>${styles}
+${light}
+${extra}</style></head>
+<body><div class="report">
+  <button class="btn noprint" type="button" onclick="window.print()" style="float:right">Print / Save as PDF</button>
+  <h1>${esc(title)}</h1>
+  <p class="meta">Survey results from ${src}, showing ${filterText}. Made ${esc(new Date().toLocaleString([], { dateStyle: "long", timeStyle: "short" }))} with the survey dashboard (version ${DASH_VERSION}).</p>
+  ${D.source === "demo" ? `<div class="banner"><strong>Demo data:</strong> these responses are made up.</div>` : ""}
+  ${parts.join("\n")}
+</div></body></html>`;
+}
+
 /* ===================== sections ===================== */
 function countsSection() {
   const all = D.people, fin = all.filter((p) => p.finished), notFin = all.filter((p) => !p.finished);
@@ -1880,6 +2067,7 @@ function graphsSection() {
   const ps = shown();
   return `<section class="card" id="graphs"><h2>Graphs</h2>
     <p class="muted">Showing ${ps.length} ${filterAll ? "people (everyone, including people who didn't finish)" : "people who finished"}. Tap or hover over a bar or dot for details. Every graph has “Show the numbers” underneath.</p>
+    <div id="chooser"></div>
     ${mainResult(ps)}
     ${glossary()}
     <h3 style="margin-top:18px">The label effect</h3>
@@ -1889,7 +2077,7 @@ function graphsSection() {
     <h3 style="margin-top:24px">Checking the experiment</h3>
     <div class="charts">${withExplain(chartAttrition(), () => explainAttrition(), V.attrition)}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
-    <p class="muted small">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
+    <p class="muted small group-note">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
     <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps), () => V.secs(ps))}${withExplain(chartBack(ps), () => explainBack(ps), vNoTest)}${withExplain(chartChanges(ps), () => explainChanges(ps), () => V.changes(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps), () => V.backdiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps), () => V.timerating(ps))}</div></section>`;
 }
 
@@ -1976,7 +2164,7 @@ function checkSection() {
       </ul>
       <p class="muted small">The p-value comes from the real t-distribution with ${r.df} degrees of freedom (using the regularized incomplete beta function), not a normal approximation. This always uses finished people only.</p>`;
   }
-  return `<section class="card"><details class="check" id="check"><summary>Check your work: paired t-test</summary>
+  return `<section class="card" id="checkSec"><details class="check" id="check"><summary>Check your work: paired t-test</summary>
     <p class="muted" style="margin-top:8px">Try the test yourself first, then open this to compare.</p>${inner}</details></section>`;
 }
 
@@ -1996,7 +2184,7 @@ function renderDash() {
         <button class="btn ghost" id="close">${D.source === "demo" ? "Exit demo" : "Close"}</button>
       </div>
     </div>
-    ${countsSection()}${quitSection()}${graphsSection()}${tableSection()}${checkSection()}`;
+    ${countsSection()}${quitSection()}${graphsSection()}${tableSection()}${checkSection()}${reportSection()}`;
   if (open) document.getElementById("check").open = true;
   document.getElementById("more").onclick = closeData;
   document.getElementById("close").onclick = closeData;
@@ -2007,6 +2195,8 @@ function renderDash() {
   });
   document.getElementById("csvWide").onclick = () => download("survey-wide.csv", wideCSV());
   document.getElementById("csvLong").onclick = () => download("survey-long.csv", longCSV());
+  wireChooser();
+  wireReport();
 }
 
 /* ===================== CSV ===================== */
@@ -2030,8 +2220,8 @@ function longCSV() {
   }));
   return csv(rows);
 }
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type: type || "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
