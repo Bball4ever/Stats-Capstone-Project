@@ -97,7 +97,7 @@ test("demo data: every section, chart and table renders with no console errors",
   assert.equal(await page.locator(".tile").count(), 6);
   assert.equal(await page.locator(".funnel .track").count(), 11);
   assert.ok(await page.locator("#quitters tbody tr").count() > 0, "quitter list");
-  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff", "c-generous", "c-attrition", "c-sign", "c-steady", "c-quality", "c-first", "c-earlylate", "c-firstlabel", "c-switch"]) {
+  for (const id of ["c-label", "c-type", "c-diff", "c-secs", "c-aiuse", "c-back", "c-changes", "c-backdiff", "c-timerating", "c-group", "c-piece", "c-position", "c-age", "c-sim", "c-box", "c-dist", "c-ageai", "c-ageaidiff", "c-generous", "c-attrition", "c-sign", "c-steady", "c-quality", "c-first", "c-earlylate", "c-firstlabel", "c-switch", "c-timeall"]) {
     const marks = await page.locator(`#${id} svg path, #${id} svg circle, #${id} svg rect`).count();
     assert.ok(marks > 1, id + " has marks");
     assert.equal(await page.locator(`#${id} .empty`).count(), 0, id + " is not empty");
@@ -310,6 +310,11 @@ test("the newer graphs and their stats tables (numbers worked by hand)", async (
   assert.deepEqual(fit.map((r) => [r[0], r[1], r[2], r[9], r[10]]), [["AI label", "12", "0.500", "1.00", "1.00"], ["Person label", "12", "0.500", "1.00", "1.00"]]);
   assert.match(await page.textContent("#c-timerating"), /AI label trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, p < 0\.001, n = 12\)/);
   assert.equal(await page.locator("#c-timerating svg circle[data-tip]").count(), 24);
+  // Both labels together: still secs = 2 x rating for all 24 ratings, so one line with exactly +5 points per 10 seconds and r = 1.
+  assert.match(await page.textContent("#c-timeall"), /Trend: \+5\.00 points per 10 extra seconds \(r = 1\.00, p < 0\.001, n = 24\)/);
+  assert.equal(await page.locator("#c-timeall svg circle[data-tip]").count(), 24);
+  assert.equal(await page.locator("#c-timeall svg line[data-tip]").count(), 1, "one combined trend line");
+  assert.match(await page.textContent("#c-timeall .verdict"), /^Trend: ✓ Statistically significant \(p < 0\.001\)/);
   // Mean rating by label shows the difference. AI means 6.75, 5, 3 -> 4.92; Person means 6.25, 5, 9 -> 6.75; difference +1.83
   // (the same as the paired differences -0.5, 0, 6 from above, with t = 0.88, df = 2, p = 0.473).
   assert.equal(await page.textContent("#c-label p.small"),

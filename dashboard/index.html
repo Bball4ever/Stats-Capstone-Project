@@ -192,7 +192,7 @@
 <script>
 // Your data comes from a CSV you download from your Google Sheet. It's read right
 // here in the browser: this page never sends it anywhere and doesn't keep a copy.
-const DASH_VERSION = "2.11"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
+const DASH_VERSION = "2.12"; // shown on the page, so it's easy to tell if a browser is showing an old saved copy
 const QUIET_MINS = 30; // not finished + no update for this long = probably quit
 
 // Same pieces as the survey. labelA = the label Group A sees; Group B sees the opposite.
@@ -1116,7 +1116,7 @@ function scatter(id, title, sub, pts, o) {
   if (o.zeroLine) g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-dasharray="3 3"/>`;
   pts.forEach((d, i) => {
     const jx = o.jitterX ? (((i * 0.618034) % 1) - 0.5) * o.jitterX : 0, jy = o.jitterY ? (((i * 0.381966) % 1) - 0.5) * o.jitterY : 0;
-    const cx = x(Math.min(d.x, xMax)) + jx, cy = y(d.y) + jy, col = d.lab ? COLOR[d.lab] : "var(--bar)";
+    const cx = x(Math.min(d.x, xMax)) + jx, cy = y(d.y) + jy, col = d.lab ? COLOR[d.lab] : o.dotColor || "var(--bar)";
     g += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="${col}" fill-opacity="0.45"/>
       <circle cx="${cx}" cy="${cy}" r="7" fill="transparent" data-tip="${esc(d.tip)}"/>`;
   });
@@ -1503,6 +1503,40 @@ function explainTimeRating(people) {
     `This is <strong>association, not causation</strong>: people chose how long to spend. Maybe a piece someone liked kept their attention, rather than more time making them like it.`
   ];
 }
+
+/* seconds on a piece vs the rating it got, both labels together (one trend line) */
+function timeAllPts(people) {
+  const pts = [];
+  people.forEach((p) => p.pieces.forEach((x) => {
+    if (x.rating !== null && x.secs !== null && x.visits > 0) pts.push({ x: x.secs, y: x.rating, tip: `${p.id}, ${x.name} (${x.type.toLowerCase()}), ${LABEL_NAME[x.label]}: ${fmt(x.secs, 1)} s, rated ${x.rating}` });
+  }));
+  return pts;
+}
+function chartTimeAll(people) {
+  const title = "Time spent vs. rating (both labels together)";
+  const pts = timeAllPts(people);
+  if (pts.length < 2) return chartCard("c-timeall", title, "", `<div class="empty">Not enough ratings yet.</div>`);
+  return scatter("c-timeall", title,
+    "One dot per rated piece, with both labels combined into one group. If the line goes up, pieces people spent longer on tended to get higher ratings; if it goes down, lower.",
+    pts, { xMin: 0, clip: true, xName: "seconds spent on the piece", unitName: "seconds", unit: 10, xLabel: "Seconds", yLabel: "Rating",
+      yMin: 1, yMax: 10, yTicks: [2, 4, 6, 8, 10], jitterY: 8, series: [null], dotColor: "var(--accent)" });
+}
+function explainTimeAll(people) {
+  const pts = timeAllPts(people);
+  if (pts.length < 3) return [];
+  const xs = pts.map((d) => d.x), f = Stats.linreg(xs, pts.map((d) => d.y));
+  const fast = pts.filter((d) => d.x < Stats.quantile(xs, 0.5)).map((d) => d.y), slow = pts.filter((d) => d.x >= Stats.quantile(xs, 0.5)).map((d) => d.y);
+  return [
+    `<strong>What it shows:</strong> for all ${pts.length} ratings together, every 10 extra seconds goes with ${explainFit({ ...f, slope: f.slope * 10 }, "time spent", "the rating")}`,
+    fast.length && slow.length ? `<strong>Another way to see it:</strong> the median time on a piece was ${fmt(Stats.quantile(xs, 0.5), 1)} seconds. Pieces people spent less time on than that averaged ${fmt(Stats.mean(fast))}, and pieces they spent that long or longer on averaged ${fmt(Stats.mean(slow))}.` : "",
+    `The graph above splits this same data by label. This one asks the simpler question: does spending longer on a piece go with liking it more or less, no matter what the label said?`,
+    `This is <strong>association, not causation</strong>: people chose how long to spend. A slow reader or a long piece takes more time, and a piece someone liked (or found confusing) might hold their attention, rather than the extra time changing their rating.`,
+    `<strong>Careful:</strong> each person gave 8 ratings, so the dots aren't fully independent, and the p-value is a bit too optimistic. Very long times (someone who left the tab open) can pull the line a lot; if there are any, they're drawn at the right edge but still counted.`
+  ];
+}
+Object.assign(V, {
+  timeall: (ps) => { const pts = timeAllPts(ps), f = Stats.linreg(pts.map((d) => d.x), pts.map((d) => d.y)); return vTest(f.p, f.n - 1, { prefix: "Trend", assoc: true }); }
+});
 
 /* ===================== more graphs: simulation, boxplot, rating spread, age × AI use ===================== */
 const AGE_ORDER = AGE_OPTIONS.slice(0, 6); // "Prefer not to say" has no order
@@ -2474,7 +2508,7 @@ function graphsSection() {
     <div class="charts">${withExplain(chartAttrition(), () => explainAttrition(), V.attrition)}</div>
     <h3 style="margin-top:24px">Extra patterns</h3>
     <p class="muted small group-note">People chose how long to spend and whether to go back, so these graphs show <strong>association</strong>, not cause and effect. Only the label (and the order of the pieces) was assigned at random.</p>
-    <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps), () => V.secs(ps))}${withExplain(chartBack(ps), () => explainBack(ps), vNoTest)}${withExplain(chartChanges(ps), () => explainChanges(ps), () => V.changes(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps), () => V.backdiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps), () => V.timerating(ps))}</div></section>`;
+    <div class="charts">${withExplain(chartSecs(ps), () => explainSecs(ps), () => V.secs(ps))}${withExplain(chartBack(ps), () => explainBack(ps), vNoTest)}${withExplain(chartChanges(ps), () => explainChanges(ps), () => V.changes(ps))}${withExplain(chartBackVsDiff(ps), () => explainBackDiff(ps), () => V.backdiff(ps))}${withExplain(chartTimeVsRating(ps), () => explainTimeRating(ps), () => V.timerating(ps))}${withExplain(chartTimeAll(ps), () => explainTimeAll(ps), () => V.timeall(ps))}</div></section>`;
 }
 
 function glossary() {

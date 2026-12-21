@@ -12,6 +12,9 @@ through a Google Form instead. No script, no passwords, nothing to deploy.
 - Start no longer needs the internet. If Submit can't reach the form, it tries once more, and if that fails it tells the person to tap Submit again (same as v1).
 - Each save also carries the person's group, start time and save time, because there's no script to fill those in anymore.
 
+### Dashboard: time spent vs. rating, both labels together (version 2.12)
+- New graph in **Extra patterns**, right after the existing time vs. rating graph: one dot per rated piece and **one trend line for all ratings**, whatever the label. It has a badge, a "What does this mean?" box (with a quick look at ratings for faster vs. slower pieces) and the trend-line numbers.
+
 ### Dashboard: 7 more graphs (version 2.11)
 - **The label effect** has 3 new graphs:
   - **How many people rated “Person” higher? (sign test):** an exact binomial test of how many people leaned each way, compared with 50/50 coin flips.
